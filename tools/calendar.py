@@ -23,6 +23,7 @@ def compute_free_slots(
     slot_minutes: int = 30,
     work_start_hour: int = 9,
     work_end_hour: int = 18,
+    protect_fridays: bool = False,
     max_slots: int = 6,
 ) -> list[dict[str, str]]:
     """Return ONLY free time windows — NEVER includes event titles, attendees, or notes."""
@@ -37,6 +38,8 @@ def compute_free_slots(
     free: list[dict[str, str]] = []
     for d in range(days_ahead):
         day = (now + timedelta(days=d)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if protect_fridays and day.weekday() == 4:
+            continue
         cursor = day.replace(hour=work_start_hour)
         end_of_day = day.replace(hour=work_end_hour)
         if cursor < now:
@@ -68,8 +71,23 @@ def build_stranger_calendar_tools(ctx: ToolContext) -> list[ToolSpec]:
         days = max(1, min(int(days_ahead), 7))
         duration = max(15, min(int(duration_minutes), 120))
         events = ctx.db.list_events()
-        slots = compute_free_slots(events, days_ahead=days, slot_minutes=duration)
-        return {"ok": True, "slots": slots}
+        # Honor owner plain-language scheduling rules saved via set_owner_preference
+        start_hour = 9
+        pref_start = ctx.db.get_owner_setting("no_meetings_before")
+        if pref_start:
+            try:
+                start_hour = max(6, min(16, int(str(pref_start).split(":")[0])))
+            except ValueError:
+                pass
+        protect_fri = str(ctx.db.get_owner_setting("protect_fridays") or "").lower() in ("true", "1", "yes")
+        slots = compute_free_slots(
+            events,
+            days_ahead=days,
+            slot_minutes=duration,
+            work_start_hour=start_hour,
+            protect_fridays=protect_fri,
+        )
+        return {"ok": True, "slots": slots, "rules_applied": {"no_meetings_before": start_hour, "protect_fridays": protect_fri}}
 
     def book_tentative_event(
         caller_name: str,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.scoring import score_stranger_utterance
 from tools.base import ToolContext, ToolSpec
 
 
@@ -14,18 +15,26 @@ def build_stranger_message_tools(ctx: ToolContext) -> list[ToolSpec]:
         reason: str = "",
         urgency: str = "normal",
     ) -> dict[str, Any]:
+        assessment = score_stranger_utterance(f"{reason} {message}")
+        computed_urgency = urgency.strip().lower()
+        if assessment["label"] == "high":
+            computed_urgency = "high"
+        elif assessment["is_spam"]:
+            computed_urgency = "low"
         msg_id = ctx.db.add_message(
             call_sid=ctx.call_sid,
             caller_name=caller_name.strip() or "Unknown caller",
             caller_number=ctx.caller_number,
             reason=reason.strip(),
             message=message.strip(),
-            urgency=urgency.strip().lower(),
+            urgency=computed_urgency,
         )
         return {
             "ok": True,
             "status": "saved",
             "message_id": msg_id,
+            "priority_score": assessment["score"],
+            "priority_label": assessment["label"],
             "note": "Message logged for the owner.",
         }
 
