@@ -5,10 +5,10 @@ from __future__ import annotations
 import secrets
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
 
-from core.auth import AuthService, validate_twilio_signature, verify_face_token
+from core.auth import AuthService, sign_face_token, validate_twilio_signature, verify_face_token
 from core.config import get_settings
 from core.llm import build_llm_provider
 from core.orchestrator import CallOrchestrator
@@ -62,6 +62,124 @@ def create_app() -> FastAPI:
     @app.get("/sim")
     async def sim_page():
         return FileResponse(SIM_HTML)
+
+    def _public_ws_url(request: Request) -> str:
+        base = (settings.public_base_url or str(request.base_url)).rstrip("/")
+        if base.startswith("https://"):
+            return "wss://" + base[len("https://"):] + "/ws"
+        if base.startswith("http://"):
+            return "ws://" + base[len("http://"):] + "/ws"
+        return base + "/ws"
+
+    def _xml(body: str, status_code: int = 200) -> Response:
+        return Response(content=body, media_type="application/xml", status_code=status_code)
+
+    async def _check_twilio_webhook_sig(request: Request, params: dict[str, str]) -> bool:
+        if not settings.twilio_validate_signature or not settings.twilio_auth_token:
+            return True
+        sig = request.headers.get("x-twilio-signature")
+        base = (settings.public_base_url or str(request.base_url)).rstrip("/")
+        url = f"{base}{request.url.path}"
+        if request.url.query:
+            url += f"?{request.url.query}"
+        return validate_twilio_signature(
+            auth_token=settings.twilio_auth_token,
+            signature_header=sig,
+            url=url,
+            params=params,
+        )
+
+    async def _parse_twilio_form(request: Request) -> dict[str, str]:
+        from urllib.parse import parse_qs
+
+        raw_body = (await request.body()).decode("utf-8", errors="ignore")
+        parsed = parse_qs(raw_body, keep_blank_values=True)
+        return {k: (v[0] if v else "") for k, v in parsed.items()}
+
+    @app.post("/twilio/voice")
+    async def twilio_voice(request: Request):
+        params = await _parse_twilio_form(request)
+        if not await _check_twilio_webhook_sig(request, params):
+            return Response(content="Invalid Twilio signature", status_code=403)
+
+        greeting = (
+            f"Hi, this is Janus, an AI assistant for {settings.owner_name}. "
+            "This call may be logged. If you have a passcode, enter it now followed by pound. "
+            "Otherwise, stay on the line."
+        )
+        twiml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            "<Response>"
+            '<Gather input="dtmf" numDigits="6" finishOnKey="#" timeout="4" action="/twilio/route" method="POST">'
+            f"<Say>{greeting}</Say>"
+            "</Gather>"
+            '<Redirect method="POST">/twilio/route</Redirect>'
+            "</Response>"
+        )
+        return _xml(twiml)
+
+    @app.post("/twilio/route")
+    async def twilio_route(request: Request):
+        params = await _parse_twilio_form(request)
+        if not await _check_twilio_webhook_sig(request, params):
+            return Response(content="Invalid Twilio signature", status_code=403)
+
+        call_sid = params.get("CallSid", f"CA-{secrets.token_hex(6)}")
+        caller_number = params.get("From", "unknown")
+        digits = params.get("Digits", "").strip()
+
+        face = "stranger"
+        reason = "empty"
+        if digits:
+            face, reason = auth_service.verify_digit_passcode(
+                call_sid=call_sid,
+                caller_number=caller_number,
+                digits=digits,
+            )
+
+        token = sign_face_token(
+            secret=settings.token_signing_secret,
+            call_sid=call_sid,
+            face=face,
+            ttl_seconds=120,
+            caller_number=caller_number,
+        )
+        ws_url = _public_ws_url(request)
+
+        if face == "owner":
+            tts_provider = settings.owner_tts_provider
+            voice = settings.owner_voice
+            welcome = f"Welcome back, {settings.owner_name}. Checking what happened while you were away."
+        elif face == "demo":
+            tts_provider = settings.owner_tts_provider
+            voice = settings.owner_voice
+            welcome = f"Demo workspace ready. Welcome back, {settings.owner_name}."
+        else:
+            tts_provider = settings.stranger_tts_provider
+            voice = settings.stranger_voice
+            if reason == "locked_out":
+                welcome = "Too many failed attempts. Please try again later, or leave a message."
+            elif reason == "invalid":
+                welcome = "That passcode didn't match. How can I help you as a guest?"
+            else:
+                welcome = "Who is calling, and how can I help you today?"
+
+        twiml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            "<Response>"
+            "<Connect>"
+            f'<ConversationRelay url="{ws_url}" '
+            f'welcomeGreeting="{welcome}" '
+            f'ttsProvider="{tts_provider}" '
+            f'voice="{voice}" '
+            'interruptible="any" '
+            'dtmfDetection="true">'
+            f'<Parameter name="faceToken" value="{token}" />'
+            "</ConversationRelay>"
+            "</Connect>"
+            "</Response>"
+        )
+        return _xml(twiml)
 
     @app.websocket("/ws/sim")
     async def ws_simulator(websocket: WebSocket):
