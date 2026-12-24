@@ -231,6 +231,21 @@ def build_owner_calendar_tools(ctx: ToolContext) -> list[ToolSpec]:
         deleted = ctx.db.delete_event(event_id)
         return {"ok": deleted, "status": "deleted" if deleted else "not_found"}
 
+    def get_daily_brief() -> dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        end = now + timedelta(days=1)
+        events = ctx.db.list_events(start_iso=now.isoformat(), end_iso=end.isoformat())
+        urgent_emails = ctx.db.list_emails(important_only=True, limit=5)
+        tasks = ctx.db.list_tasks(include_completed=False)[:5]
+        unread_messages = ctx.db.list_messages(unread_only=True, limit=5)
+        return {
+            "ok": True,
+            "today_events": events,
+            "important_emails": urgent_emails,
+            "top_tasks": tasks,
+            "unread_messages": unread_messages,
+        }
+
     return [
         ToolSpec(
             name="read_calendar",
@@ -254,6 +269,13 @@ def build_owner_calendar_tools(ctx: ToolContext) -> list[ToolSpec]:
             },
             handler=find_free_slots,
             filler_phrase="Looking for open time.",
+        ),
+        ToolSpec(
+            name="get_daily_brief",
+            description="Morning brief combining today's calendar events, important emails, top open tasks, and unread caller messages.",
+            parameters={"type": "object", "properties": {}},
+            handler=get_daily_brief,
+            filler_phrase="Putting together your morning brief.",
         ),
         ToolSpec(
             name="create_event",

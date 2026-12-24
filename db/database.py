@@ -322,6 +322,22 @@ class JanusDB:
         self._conn.commit()
         return cur.rowcount > 0
 
+    def get_event_by_id(self, event_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM calendar_events WHERE id = ?", (event_id,)).fetchone()
+        return dict(row) if row else None
+
+    def update_booking_status(self, booking_id: int, status: str) -> dict[str, Any] | None:
+        if status not in ("tentative", "confirmed", "cancelled"):
+            return None
+        row = self._conn.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not row:
+            return None
+        self._conn.execute("UPDATE bookings SET status = ? WHERE id = ?", (status, booking_id))
+        self._conn.commit()
+        out = dict(row)
+        out["status"] = status
+        return out
+
     # --- Emails ---
     def list_emails(self, *, important_only: bool = False, limit: int = 10) -> list[dict[str, Any]]:
         if important_only:
@@ -333,6 +349,20 @@ class JanusDB:
                 "SELECT * FROM emails WHERE is_sent = 0 ORDER BY received_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def search_emails(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
+        pattern = f"%{query.strip()}%"
+        rows = self._conn.execute(
+            """SELECT * FROM emails
+               WHERE (sender LIKE ? OR subject LIKE ? OR body LIKE ?)
+               ORDER BY received_at DESC LIMIT ?""",
+            (pattern, pattern, pattern, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_email_by_id(self, email_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM emails WHERE id = ?", (email_id,)).fetchone()
+        return dict(row) if row else None
 
     def save_email(
         self,
@@ -376,6 +406,11 @@ class JanusDB:
         self._conn.commit()
         return cur.rowcount > 0
 
+    def delete_task(self, task_id: int) -> bool:
+        cur = self._conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
     # --- Memories (FTS5) ---
     def add_memory(self, subject: str, content: str, tags: str = "") -> int:
         cur = self._conn.execute(
@@ -384,6 +419,39 @@ class JanusDB:
         )
         self._conn.commit()
         return int(cur.lastrowid)
+
+    def list_memories(self, limit: int = 10) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT id, subject, content, tags, created_at FROM memories ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_memory(self, memory_id: int) -> bool:
+        cur = self._conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    # --- Owner Settings / Scheduling Rules ---
+    def set_owner_setting(self, key: str, value: str) -> dict[str, Any]:
+        ts = int(time.time())
+        self._conn.execute(
+            """INSERT INTO owner_settings (key, value, updated_at) VALUES (?, ?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
+            (key.strip().lower(), value.strip(), ts),
+        )
+        self._conn.commit()
+        return {"key": key.strip().lower(), "value": value.strip(), "updated_at": ts}
+
+    def get_owner_setting(self, key: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT value FROM owner_settings WHERE key = ?", (key.strip().lower(),)
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    def list_owner_settings(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT key, value, updated_at FROM owner_settings ORDER BY key ASC").fetchall()
+        return [dict(r) for r in rows]
 
     def search_memories(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         tokens = [t for t in "".join(ch if ch.isalnum() else " " for ch in query).split() if t]

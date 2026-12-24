@@ -217,7 +217,7 @@ class GeminiProvider(LLMProvider):
             types.FunctionDeclaration(
                 name=t["name"],
                 description=t["description"],
-                parameters=t["parameters"],
+                parameters_json_schema=t["parameters"],
             )
             for t in tools
         ]
@@ -229,16 +229,23 @@ class GeminiProvider(LLMProvider):
             contents.append(types.Content(role=role, parts=[types.Part.from_text(text=str(m.get("content", "")))]))
 
         if tool_results:
-            parts = [
+            # Pair model function_call turn with user function_response turn (required by Gemini API).
+            fc_parts = [
+                types.Part.from_function_call(name=tr["name"], args=dict(tr.get("args") or {}))
+                for tr in tool_results
+            ]
+            contents.append(types.Content(role="model", parts=fc_parts))
+            fr_parts = [
                 types.Part.from_function_response(name=tr["name"], response=tr["result"])
                 for tr in tool_results
             ]
-            contents.append(types.Content(role="user", parts=parts))
+            contents.append(types.Content(role="user", parts=fr_parts))
 
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             tools=gemini_tools,
             temperature=0.3,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
 
         # Run sync SDK call in a worker thread to keep the event loop snappy.

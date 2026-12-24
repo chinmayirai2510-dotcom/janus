@@ -165,6 +165,12 @@ class CallOrchestrator:
         if action.tool_name == "delete_event":
             deleted = db.delete_event(action.args["event_id"])
             return {"ok": deleted, "status": "deleted" if deleted else "not_found", "speak": "Done, I deleted that event." if deleted else "I couldn't find that event."}
+        if action.tool_name == "confirm_booking":
+            b = db.update_booking_status(int(action.args["booking_id"]), "confirmed")
+            return {"ok": bool(b), "status": "confirmed" if b else "not_found", "speak": f"Confirmed booking {action.args['booking_id']}." if b else "I couldn't find that booking."}
+        if action.tool_name == "cancel_booking":
+            b = db.update_booking_status(int(action.args["booking_id"]), "cancelled")
+            return {"ok": bool(b), "status": "cancelled" if b else "not_found", "speak": f"Cancelled booking {action.args['booking_id']}." if b else "I couldn't find that booking."}
         return {"ok": False, "status": "unknown_action", "speak": "I couldn't complete that action."}
 
     async def handle_user_utterance(

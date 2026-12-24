@@ -8,6 +8,7 @@ from tools.call_log import build_owner_call_log_tools
 from tools.calendar import build_owner_calendar_tools
 from tools.gmail import build_owner_gmail_tools
 from tools.memory import build_owner_memory_tools
+from tools.preferences import build_owner_preference_tools
 from tools.tasks import build_owner_task_tools
 
 
@@ -25,6 +26,7 @@ def build_owner_session(
         + build_owner_gmail_tools(ctx)
         + build_owner_task_tools(ctx)
         + build_owner_memory_tools(ctx)
+        + build_owner_preference_tools(ctx)
     )
     for spec in all_specs:
         registry.register(spec)

@@ -27,7 +27,17 @@
   - [x] FastAPI server (`app/main.py`) serving `/sim`, `/ws/sim`, `/ws`, `/health`
   - [x] Browser simulator (`sim/index.html`) with 12-key DTMF keypad, mic STT, TTS, barge-in button, transcript, active face, tool calls, latency panel
   - [x] Headless CLI scenario runner (`scripts/run_scenarios.py` — 4/4 passed)
-- [ ] **Phase 3: Real Google Integration** (Calendar, Gmail, Tasks OAuth)
+- [x] **Phase 3: Real Google Integration** (Calendar, Gmail, Tasks OAuth)
+  - [x] Minimum-scope OAuth2 adapter module (`tools/google_adapters.py`) storing tokens outside repo (`~/.janus/google_token.json`)
+  - [x] One-time browser OAuth helper (`scripts/google_oauth.py`)
+  - [x] Click-by-click Google Cloud Console + "In production" checklist in `USER_TODO.md`
+  - [x] Fake adapters remain default (`USE_REAL_GOOGLE=false`)
+- [x] **Live Call Mode & Expanded Toolbox**
+  - [x] Upgraded `GeminiProvider` with proper `function_call`/`function_response` pairing and `automatic_function_calling` disabled (server enforces isolation + confirmation gate)
+  - [x] Expanded Owner/Demo toolbox to **26 tools** (Stranger remains strictly isolated to **3 tools**)
+  - [x] Hands-free Live Call Mode in `/sim` (continuous STT, live interim caption, silence endpointing, auto-listen after TTS, distinct natural voices, pulsing orb, `AI: MOCK` warning banner)
+  - [x] Mermaid architecture diagram (`docs/architecture.md`)
+  - [x] **15/15 pytest tests** and **4/4 CLI scenarios** passing
 - [ ] **Phase 4: Twilio Plug-in** (BLOCKED until user says "Twilio is ready")
 - [ ] **Phase 5: Latency/Naturalness & Stretch Features**
 - [ ] **Phase 6: Always-On Hosting**

@@ -52,6 +52,17 @@ def build_owner_gmail_tools(ctx: ToolContext) -> list[ToolSpec]:
         )
         return {"ok": True, "status": "sent", "email": saved}
 
+    def search_emails(query: str, limit: int = 5) -> dict[str, Any]:
+        emails = ctx.db.search_emails(query=query, limit=max(1, min(int(limit), 10)))
+        return {"ok": True, "emails": emails}
+
+    def reply_email(email_id: str, body: str) -> dict[str, Any]:
+        original = ctx.db.get_email_by_id(email_id)
+        if not original:
+            return {"ok": False, "error": "email_not_found", "message": "I couldn't find that email."}
+        subject = original["subject"] if original["subject"].lower().startswith("re:") else f"Re: {original['subject']}"
+        return send_email(recipient=original["sender"], subject=subject, body=body)
+
     return [
         ToolSpec(
             name="read_emails",
@@ -65,6 +76,34 @@ def build_owner_gmail_tools(ctx: ToolContext) -> list[ToolSpec]:
             },
             handler=read_emails,
             filler_phrase="Checking your inbox.",
+        ),
+        ToolSpec(
+            name="search_emails",
+            description="Search emails by sender, subject, or body text.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
+                "required": ["query"],
+            },
+            handler=search_emails,
+            filler_phrase="Searching your email.",
+        ),
+        ToolSpec(
+            name="reply_email",
+            description="Stage a reply to an existing email by ID. Requires explicit caller yes before sending.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "email_id": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+                "required": ["email_id", "body"],
+            },
+            handler=reply_email,
+            requires_confirmation=True,
         ),
         ToolSpec(
             name="draft_email",

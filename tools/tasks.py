@@ -20,6 +20,10 @@ def build_owner_task_tools(ctx: ToolContext) -> list[ToolSpec]:
         done = ctx.db.complete_task(int(task_id))
         return {"ok": done, "status": "completed" if done else "not_found", "task_id": int(task_id)}
 
+    def delete_task(task_id: int) -> dict[str, Any]:
+        deleted = ctx.db.delete_task(int(task_id))
+        return {"ok": deleted, "status": "deleted" if deleted else "not_found", "task_id": int(task_id)}
+
     return [
         ToolSpec(
             name="list_tasks",
@@ -54,5 +58,15 @@ def build_owner_task_tools(ctx: ToolContext) -> list[ToolSpec]:
                 "required": ["task_id"],
             },
             handler=complete_task,
+        ),
+        ToolSpec(
+            name="delete_task",
+            description="Delete a task by ID.",
+            parameters={
+                "type": "object",
+                "properties": {"task_id": {"type": "integer"}},
+                "required": ["task_id"],
+            },
+            handler=delete_task,
         ),
     ]

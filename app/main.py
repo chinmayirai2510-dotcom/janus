@@ -94,6 +94,7 @@ def create_app() -> FastAPI:
                             "voice": orchestrator.session.voice_name,
                             "tools": orchestrator.session.tools.list_names(),
                             "provider": llm.name,
+                            "model": getattr(llm, "model", "mock"),
                             "call_sid": call_sid,
                         }
                     )
