@@ -23,6 +23,8 @@ class LLMResponse:
     tool_calls: list[LLMToolCall] = field(default_factory=list)
     tokens_used: int = 0
     provider: str = ""
+    model: str = ""
+    raw_model_content: Any = None  # Preserves Gemini thought_signature for tool-call round-trips
 
 
 class LLMProvider(ABC):
@@ -36,6 +38,7 @@ class LLMProvider(ABC):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         tool_results: list[dict[str, Any]] | None = None,
+        raw_model_content: Any = None,
     ) -> LLMResponse:
         ...
 
@@ -52,6 +55,7 @@ class MockLLMProvider(LLMProvider):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         tool_results: list[dict[str, Any]] | None = None,
+        raw_model_content: Any = None,
     ) -> LLMResponse:
         available = {t["name"] for t in tools}
         last_user = ""
@@ -192,9 +196,20 @@ class MockLLMProvider(LLMProvider):
 
 
 class GeminiProvider(LLMProvider):
-    """Google Gemini provider via the official google-genai SDK."""
+    """Google Gemini provider via the official google-genai SDK.
+
+    Preserves raw model Content (including thought_signature) for Gemini 3.x/4.x tool calls
+    and falls back across free-tier models if one returns transient 503/429 errors.
+    """
 
     name = "gemini"
+
+    DEFAULT_FALLBACKS = (
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-helium",
+        "gemini-4-hydrogen",
+    )
 
     def __init__(self, *, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
         from google import genai
@@ -203,6 +218,7 @@ class GeminiProvider(LLMProvider):
         self._client = genai.Client(api_key=api_key)
         self._types = types
         self.model = model
+        self._fallback_models = [model] + [m for m in self.DEFAULT_FALLBACKS if m != model]
 
     async def generate(
         self,
@@ -211,7 +227,12 @@ class GeminiProvider(LLMProvider):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         tool_results: list[dict[str, Any]] | None = None,
+        raw_model_content: Any = None,
     ) -> LLMResponse:
+        import asyncio
+        import logging
+
+        log = logging.getLogger("janus.llm")
         types = self._types
         declarations = [
             types.FunctionDeclaration(
@@ -229,12 +250,15 @@ class GeminiProvider(LLMProvider):
             contents.append(types.Content(role=role, parts=[types.Part.from_text(text=str(m.get("content", "")))]))
 
         if tool_results:
-            # Pair model function_call turn with user function_response turn (required by Gemini API).
-            fc_parts = [
-                types.Part.from_function_call(name=tr["name"], args=dict(tr.get("args") or {}))
-                for tr in tool_results
-            ]
-            contents.append(types.Content(role="model", parts=fc_parts))
+            # CRITICAL: reuse the exact raw model Content returned on pass 1 so thought_signature is preserved!
+            if raw_model_content is not None:
+                contents.append(raw_model_content)
+            else:
+                fc_parts = [
+                    types.Part.from_function_call(name=tr["name"], args=dict(tr.get("args") or {}))
+                    for tr in tool_results
+                ]
+                contents.append(types.Content(role="model", parts=fc_parts))
             fr_parts = [
                 types.Part.from_function_response(name=tr["name"], response=tr["result"])
                 for tr in tool_results
@@ -248,27 +272,44 @@ class GeminiProvider(LLMProvider):
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
 
-        # Run sync SDK call in a worker thread to keep the event loop snappy.
-        import asyncio
+        # On pass 2 with a thought_signature, stay on the SAME model that issued the signature.
+        candidates_to_try = [self.model] if (tool_results and raw_model_content is not None) else self._fallback_models
+        last_err: Exception | None = None
+        resp = None
+        used_model = self.model
+        for candidate in candidates_to_try:
+            try:
+                resp = await asyncio.to_thread(
+                    self._client.models.generate_content,
+                    model=candidate,
+                    contents=contents,
+                    config=config,
+                )
+                used_model = candidate
+                break
+            except Exception as exc:
+                msg = str(exc)
+                last_err = exc
+                if any(code in msg for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED")):
+                    log.warning("Gemini model %s unavailable (%s); trying fallback", candidate, msg[:120])
+                    continue
+                raise
 
-        resp = await asyncio.to_thread(
-            self._client.models.generate_content,
-            model=self.model,
-            contents=contents,
-            config=config,
-        )
+        if resp is None:
+            raise last_err or RuntimeError("All Gemini models failed")
 
         tool_calls: list[LLMToolCall] = []
         text_parts: list[str] = []
+        model_content = None
         if resp.candidates:
-            content = resp.candidates[0].content
-            if content and content.parts:
-                for p in content.parts:
+            model_content = resp.candidates[0].content
+            if model_content and model_content.parts:
+                for p in model_content.parts:
                     if getattr(p, "function_call", None):
                         fc = p.function_call
                         args = dict(fc.args) if fc.args else {}
                         tool_calls.append(LLMToolCall(name=fc.name, args=args))
-                    elif getattr(p, "text", None):
+                    elif getattr(p, "text", None) and not getattr(p, "thought", False):
                         text_parts.append(p.text)
 
         usage = getattr(resp, "usage_metadata", None)
@@ -278,6 +319,8 @@ class GeminiProvider(LLMProvider):
             tool_calls=tool_calls,
             tokens_used=tokens,
             provider=self.name,
+            model=used_model,
+            raw_model_content=model_content,
         )
 
 
@@ -297,6 +340,7 @@ class GroqProvider(LLMProvider):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         tool_results: list[dict[str, Any]] | None = None,
+        raw_model_content: Any = None,
     ) -> LLMResponse:
         oai_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         for m in messages:

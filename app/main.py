@@ -83,7 +83,7 @@ def create_app() -> FastAPI:
                         owner_db=owner_db,
                         demo_db=demo_db,
                         auth_service=auth_service,
-                        llm=llm,
+                        llm=app.state.llm,
                         call_sid=call_sid,
                         caller_number=caller_number,
                         initial_face="stranger",
@@ -93,8 +93,8 @@ def create_app() -> FastAPI:
                             "face": orchestrator.session.face,
                             "voice": orchestrator.session.voice_name,
                             "tools": orchestrator.session.tools.list_names(),
-                            "provider": llm.name,
-                            "model": getattr(llm, "model", "mock"),
+                            "provider": app.state.llm.name,
+                            "model": getattr(app.state.llm, "model", "mock"),
                             "call_sid": call_sid,
                         }
                     )

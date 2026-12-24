@@ -254,6 +254,8 @@ class CallOrchestrator:
         self.session.append_user(text)
 
         # 5. LLM turn (with graceful fallback on error)
+        import logging
+        log = logging.getLogger("janus.orchestrator")
         try:
             llm_resp = await self.llm.generate(
                 system_prompt=self.session.system_prompt,
@@ -261,12 +263,13 @@ class CallOrchestrator:
                 tools=self.session.tools.schemas(),
             )
             self.session.tokens_used += llm_resp.tokens_used
-        except Exception:
+        except Exception as exc:
+            log.exception("LLM pass 1 failed: %s", exc)
             fallback = "I'm having trouble with that right now. Can I take a message instead?"
             self.session.append_assistant(fallback)
             return {
                 "reply": fallback,
-                "tools_called": [{"name": "llm_error_fallback", "ok": False}],
+                "tools_called": [{"name": "llm_error_fallback", "ok": False, "error": str(exc)[:140]}],
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
                 "face": self.session.face,
                 "provider": "fallback",
@@ -290,11 +293,13 @@ class CallOrchestrator:
                     messages=self.session.history,
                     tools=self.session.tools.schemas(),
                     tool_results=tool_results,
+                    raw_model_content=llm_resp.raw_model_content,
                 )
                 self.session.tokens_used += followup.tokens_used
                 reply = to_spoken_text(followup.text)
                 provider_used = followup.provider
-            except Exception:
+            except Exception as exc:
+                log.exception("LLM pass 2 failed: %s", exc)
                 reply = "I ran into a hiccup finishing that. Would you like me to try again or take a message?"
                 provider_used = "fallback"
         else:

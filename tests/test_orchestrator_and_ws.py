@@ -20,7 +20,10 @@ def test_health_and_sim_page():
     assert "DTMF Keypad" in sim.text
 
 
-def test_ws_sim_full_flow_and_interrupt():
+def test_ws_sim_full_flow_and_interrupt(monkeypatch):
+    from core.llm import MockLLMProvider
+
+    monkeypatch.setattr(app.state, "llm", MockLLMProvider())
     client = TestClient(app)
     with client.websocket_connect("/ws/sim") as ws:
         ws.send_text(json.dumps({"type": "setup", "callSid": "SIM-TEST-1", "from": "+15550008888"}))
