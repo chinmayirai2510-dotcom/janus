@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Environment & secrets
+.env
+.env.local
+*.pem
+*.key
+credentials.json
+token.json
+secrets/
+
+# Local data & SQLite
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

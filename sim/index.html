@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JANUS — Voice AI Simulator</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a27;
+      --border: #253046;
+      --text: #e6edf7;
+      --muted: #8ea0b8;
+      --stranger: #3b82f6;
+      --owner: #10b981;
+      --demo: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      background: #0e1420;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.08em; }
+    .tagline { color: var(--muted); font-size: 13px; }
+    .badge {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .badge.stranger { background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid var(--stranger); }
+    .badge.owner { background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid var(--owner); }
+    .badge.demo { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid var(--demo); }
+    main {
+      display: grid;
+      grid-template-columns: 290px 1fr 310px;
+      gap: 14px;
+      padding: 14px 20px;
+      flex: 1;
+      max-height: calc(100vh - 60px);
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .card h2 {
+      margin: 0 0 10px 0;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .call-controls { display: flex; gap: 8px; margin-bottom: 12px; }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: #1b2435;
+      color: var(--text);
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) { background: #263248; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #2563eb; border-color: #3b82f6; }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-danger { background: rgba(239,68,68,0.18); border-color: var(--danger); color: #fca5a5; }
+    .btn-interrupt { background: rgba(245,158,11,0.18); border-color: var(--demo); color: #fcd34d; }
+    .keypad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .key {
+      padding: 14px 0;
+      font-size: 18px;
+      font-weight: 700;
+      border-radius: 10px;
+      background: #192132;
+    }
+    .hint {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+      background: #0e1420;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .transcript {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-right: 4px;
+    }
+    .msg {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      line-height: 1.45;
+      max-width: 88%;
+    }
+    .msg.user { align-self: flex-end; background: #1e3a5f; border: 1px solid #2e598d; }
+    .msg.assistant { align-self: flex-start; background: #192334; border: 1px solid var(--border); }
+    .msg.system { align-self: center; background: transparent; color: var(--muted); font-size: 12px; padding: 2px 8px; }
+    .msg .role { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 3px; }
+    .input-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    input[type="text"] {
+      flex: 1;
+      background: #0e1420;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(37,48,70,0.6);
+    }
+    .metric-row span:first-child { color: var(--muted); }
+    .pill-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .pill {
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #0e1420;
+      border: 1px solid var(--border);
+      color: #b7c6dc;
+    }
+    .log-box {
+      margin-top: 8px;
+      background: #0e1420;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #9fb3cc;
+      max-height: 180px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+    .pending-box {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--demo);
+      background: rgba(245,158,11,0.12);
+      font-size: 12px;
+      color: #fde68a;
+      display: none;
+    }
+    @media (max-width: 960px) {
+      main { grid-template-columns: 1fr; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>JANUS</h1>
+      <span class="tagline">One number. Two faces. · ConversationRelay Protocol Simulator</span>
+    </div>
+    <div id="faceBadge" class="badge stranger">DISCONNECTED</div>
+  </header>
+
+  <main>
+    <!-- Left: Call & DTMF Keypad -->
+    <section class="card">
+      <h2>Phone Controls</h2>
+      <div class="call-controls">
+        <button id="btnCall" class="btn-primary" style="flex:1">Start Call</button>
+        <button id="btnHangup" class="btn-danger" disabled>Hang Up</button>
+      </div>
+      <div class="call-controls">
+        <button id="btnMic" disabled style="flex:1">Mic (STT)</button>
+        <button id="btnInterrupt" class="btn-interrupt" disabled>Barge-In</button>
+      </div>
+      <h2 style="margin-top:8px">DTMF Keypad</h2>
+      <div class="keypad" id="keypad"></div>
+      <div class="hint">
+        <strong>Dev passcodes:</strong><br/>
+        Owner face: <code>1234#</code><br/>
+        Demo workspace: <code>9999#</code><br/>
+        Clear digits: <code>*</code><br/>
+        <span id="dtmfStatus" style="color:#93c5fd"></span>
+      </div>
+    </section>
+
+    <!-- Center: Live Transcript -->
+    <section class="card">
+      <h2>Live Transcript</h2>
+      <div id="transcript" class="transcript">
+        <div class="msg system">Click <strong>Start Call</strong> to connect over WebSocket (exact Twilio ConversationRelay JSON protocol).</div>
+      </div>
+      <form id="textForm" class="input-row">
+        <input id="textInput" type="text" placeholder="Type what you would say on the call..." disabled />
+        <button id="btnSend" type="submit" disabled>Send</button>
+      </form>
+    </section>
+
+    <!-- Right: Telemetry & Security Inspector -->
+    <section class="card">
+      <h2>Security &amp; Telemetry</h2>
+      <div class="metric-row"><span>Active Face</span><strong id="mFace">—</strong></div>
+      <div class="metric-row"><span>Voice</span><span id="mVoice">—</span></div>
+      <div class="metric-row"><span>LLM Provider</span><span id="mProvider">—</span></div>
+      <div class="metric-row"><span>Last Turn Latency</span><span id="mLatency">—</span></div>
+      <div class="metric-row"><span>Tool Count</span><span id="mToolCount">0</span></div>
+
+      <div id="pendingBox" class="pending-box"></div>
+
+      <h2 style="margin-top:12px">Authorized Tools (This Face)</h2>
+      <div id="toolList" class="pill-list"></div>
+
+      <h2 style="margin-top:12px">Recent Tool Calls</h2>
+      <div id="toolLog" class="log-box">(none yet)</div>
+    </section>
+  </main>
+
+  <script>
+    const btnCall = document.getElementById("btnCall");
+    const btnHangup = document.getElementById("btnHangup");
+    const btnMic = document.getElementById("btnMic");
+    const btnInterrupt = document.getElementById("btnInterrupt");
+    const btnSend = document.getElementById("btnSend");
+    const textInput = document.getElementById("textInput");
+    const textForm = document.getElementById("textForm");
+    const transcript = document.getElementById("transcript");
+    const faceBadge = document.getElementById("faceBadge");
+    const dtmfStatus = document.getElementById("dtmfStatus");
+    const mFace = document.getElementById("mFace");
+    const mVoice = document.getElementById("mVoice");
+    const mProvider = document.getElementById("mProvider");
+    const mLatency = document.getElementById("mLatency");
+    const mToolCount = document.getElementById("mToolCount");
+    const toolList = document.getElementById("toolList");
+    const toolLog = document.getElementById("toolLog");
+    const pendingBox = document.getElementById("pendingBox");
+
+    let ws = null;
+    let activeFace = "stranger";
+    let currentUtteranceText = "";
+    let recognition = null;
+    let listening = false;
+    let toolEvents = [];
+
+    // Build 12-key DTMF keypad
+    const keys = ["1","2","3","4","5","6","7","8","9","*","0","#"];
+    const keypad = document.getElementById("keypad");
+    keys.forEach(d => {
+      const b = document.createElement("button");
+      b.className = "key";
+      b.textContent = d;
+      b.addEventListener("click", () => sendDtmf(d));
+      keypad.appendChild(b);
+    });
+
+    function addMsg(role, text) {
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      if (role !== "system") {
+        const label = document.createElement("div");
+        label.className = "role";
+        label.textContent = role === "user" ? "Caller" : `Janus (${activeFace})`;
+        div.appendChild(label);
+      }
+      const body = document.createElement("div");
+      body.textContent = text;
+      div.appendChild(body);
+      transcript.appendChild(div);
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+
+    function speakText(text) {
+      if (!("speechSynthesis" in window) || !text) return;
+      currentUtteranceText = text;
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.04;
+      // Distinct pitch per face so the switch is unmistakable in the browser too
+      u.pitch = activeFace === "stranger" ? 1.12 : 0.9;
+      speechSynthesis.speak(u);
+    }
+
+    function updateMeta(meta) {
+      if (meta.face) {
+        activeFace = meta.face;
+        faceBadge.textContent = meta.face.toUpperCase() + " FACE";
+        faceBadge.className = "badge " + meta.face;
+        mFace.textContent = meta.face;
+      }
+      if (meta.voice) mVoice.textContent = meta.voice;
+      if (meta.provider) mProvider.textContent = meta.provider;
+      if (typeof meta.latency_ms === "number") mLatency.textContent = meta.latency_ms + " ms";
+      if (Array.isArray(meta.tools)) {
+        mToolCount.textContent = String(meta.tools.length);
+        toolList.innerHTML = "";
+        meta.tools.forEach(t => {
+          const p = document.createElement("span");
+          p.className = "pill";
+          p.textContent = t;
+          toolList.appendChild(p);
+        });
+      }
+      if (meta.dtmf_status === "buffering") {
+        dtmfStatus.textContent = "Digits entered: " + "*".repeat(meta.dtmf_digits_len || 0);
+      } else if (meta.dtmf_status === "switched") {
+        dtmfStatus.textContent = "Switched to " + meta.face + " face!";
+      } else if (meta.dtmf_status === "denied") {
+        dtmfStatus.textContent = "Passcode denied.";
+      } else if (meta.dtmf_status === "cleared") {
+        dtmfStatus.textContent = "Cleared.";
+      }
+      if (meta.pending_confirmation) {
+        pendingBox.style.display = "block";
+        pendingBox.textContent = "Awaiting yes/no: " + meta.pending_confirmation;
+      } else if ("pending_confirmation" in meta) {
+        pendingBox.style.display = "none";
+      }
+      if (Array.isArray(meta.tools_called) && meta.tools_called.length) {
+        meta.tools_called.forEach(tc => {
+          toolEvents.unshift(`[${meta.face}] ${tc.name} (${tc.ok ? "ok" : "err"})`);
+        });
+        toolLog.textContent = toolEvents.slice(0, 12).join("\n");
+      }
+    }
+
+    function sendDtmf(digit) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ type: "dtmf", digit }));
+    }
+
+    function sendPrompt(text) {
+      if (!ws || ws.readyState !== WebSocket.OPEN || !text.trim()) return;
+      addMsg("user", text.trim());
+      ws.send(JSON.stringify({ type: "prompt", voicePrompt: text.trim() }));
+    }
+
+    function setConnected(connected) {
+      btnCall.disabled = connected;
+      btnHangup.disabled = !connected;
+      btnMic.disabled = !connected;
+      btnInterrupt.disabled = !connected;
+      btnSend.disabled = !connected;
+      textInput.disabled = !connected;
+      if (!connected) {
+        faceBadge.textContent = "DISCONNECTED";
+        faceBadge.className = "badge stranger";
+      }
+    }
+
+    btnCall.addEventListener("click", () => {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const url = `${proto}://${location.host}/ws/sim`;
+      transcript.innerHTML = "";
+      toolEvents = [];
+      toolLog.textContent = "(none yet)";
+      ws = new WebSocket(url);
+
+      ws.onopen = () => {
+        setConnected(true);
+        addMsg("system", "Connected to /ws/sim using Twilio ConversationRelay JSON protocol.");
+        ws.send(JSON.stringify({
+          type: "setup",
+          callSid: "SIM-" + Math.random().toString(16).slice(2, 10),
+          from: "+15550001111",
+          to: "+15550009999",
+          customParameters: {}
+        }));
+      };
+
+      ws.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "meta") {
+          updateMeta(msg);
+        } else if (msg.type === "text") {
+          addMsg("assistant", msg.token);
+          if (msg.last) speakText(msg.token);
+        } else if (msg.type === "end") {
+          addMsg("system", "Call ended by server.");
+          ws.close();
+        }
+      };
+
+      ws.onclose = () => {
+        setConnected(false);
+        if ("speechSynthesis" in window) speechSynthesis.cancel();
+        addMsg("system", "Call disconnected.");
+      };
+    });
+
+    btnHangup.addEventListener("click", () => {
+      if (ws) ws.close();
+    });
+
+    btnInterrupt.addEventListener("click", () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      // Approximate spoken prefix for barge-in trimming
+      const spokenPrefix = currentUtteranceText ? currentUtteranceText.split(" ").slice(0, 6).join(" ") : "";
+      ws.send(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: spokenPrefix }));
+      addMsg("system", `Barge-in sent. History trimmed to: "${spokenPrefix}"`);
+    });
+
+    textForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = textInput.value;
+      textInput.value = "";
+      sendPrompt(val);
+    });
+
+    // Browser Web Speech API STT
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRec) {
+      recognition = new SpeechRec();
+      recognition.lang = "en-US";
+      recognition.interimResults = false;
+      recognition.onresult = (event) => {
+        const text = event.results[0][0].transcript;
+        sendPrompt(text);
+      };
+      recognition.onend = () => {
+        listening = false;
+        btnMic.textContent = "Mic (STT)";
+      };
+    }
+
+    btnMic.addEventListener("click", () => {
+      if (!recognition) {
+        addMsg("system", "Browser Web Speech API not supported here — use text input.");
+        return;
+      }
+      if (listening) {
+        recognition.stop();
+      } else {
+        if ("speechSynthesis" in window) speechSynthesis.cancel();
+        listening = true;
+        btnMic.textContent = "Listening...";
+        recognition.start();
+      }
+    });
+  </script>
+</body>
+</html>
