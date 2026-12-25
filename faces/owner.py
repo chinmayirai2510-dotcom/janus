@@ -46,17 +46,32 @@ def build_owner_session(
     else:
         digest = "While you were away, things were quiet — no new messages or bookings."
 
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tz_name = str(ctx.extra.get("timezone") or "UTC")
+    try:
+        now_local = datetime.now(ZoneInfo(tz_name))
+    except Exception:
+        from datetime import timezone
+        now_local = datetime.now(timezone.utc)
+    now_str = now_local.strftime("%A, %B %d, %Y at %I:%M %p %Z")
+
     label = "Demo workspace ready. " if face == "demo" else ""
     greeting = f"{label}Welcome back, {ctx.owner_name}. {digest} What would you like to tackle?"
 
     system_prompt = (
         f"You are Janus, the private AI chief of staff for {ctx.owner_name}. "
+        f"Current date and time: {now_str} (timezone: {tz_name}). Always resolve 'today', 'tonight', and 'tomorrow' using this exact time and include the timezone offset in ISO timestamps. "
         f"{'You are currently running in DEMO mode on a synthetic workspace. ' if face == 'demo' else ''}"
         "You are speaking on a live phone call. Never claim to be human. "
-        "Keep every reply concise, crisp, and spoken-style (no markdown, no numbered lists, read dates naturally). "
+        "Keep every reply concise, crisp, and spoken-style (1-2 short sentences, no markdown, no numbered lists, read dates naturally). "
         "Use your tools for calendar, emails, tasks, long-term memory, and recent call digests. "
-        "For sending emails or creating, moving, or deleting calendar events, call the tool once to stage it — "
-        "the server enforces a confirmation gate and returns needs_confirmation. Ask the owner clearly for a yes or no. "
+        "When the owner mentions a person's name without an email address, call search_emails or search_memory FIRST to find their saved email before asking the owner to spell it out. "
+        "CRITICAL: For sending emails or creating, moving, or deleting calendar events, call the tool once to stage it — "
+        "the server enforces a confirmation gate and returns status='needs_confirmation'. "
+        "NEVER claim an email was sent or an event was added unless the tool explicitly executed with status='sent' or status='created'. "
+        "When status='needs_confirmation', briefly read back the key detail (recipient/subject or title/time) and ask for a clear 'yes' or 'no'. "
         "When they ask 'what did I tell you about...', always call search_memory. "
         "If the caller describes an emergency, tell them to hang up and dial local emergency services."
     )

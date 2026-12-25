@@ -65,6 +65,11 @@ def build_owner_gmail_tools(ctx: ToolContext) -> list[ToolSpec]:
         return {"ok": True, "status": "sent", "email": saved}
 
     def search_emails(query: str, limit: int = 5) -> dict[str, Any]:
+        gsvcs = ctx.extra.get("google_services")
+        if gsvcs is not None:
+            from tools.google_adapters import google_list_emails
+
+            return {"ok": True, "source": "gmail", "emails": google_list_emails(gsvcs, query=query, limit=limit)}
         emails = ctx.db.search_emails(query=query, limit=max(1, min(int(limit), 10)))
         return {"ok": True, "emails": emails}
 

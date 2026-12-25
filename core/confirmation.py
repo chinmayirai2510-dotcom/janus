@@ -13,14 +13,19 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+_NEGATION_WORDS = re.compile(r"\b(?:no|not|don't|dont|never|cancel|stop|wait|change|instead|but|wrong|hold)\b", re.IGNORECASE)
+
 AFFIRMATIVE_PATTERN = re.compile(
     r"^\s*(?:"
-    r"yes[,.\s]+(?:please|go ahead|send it|do it|book it|create it|delete it|move it|confirm)|"
-    r"yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|go ahead|do it|send it|"
+    r"(?:yes|yeah|yep|yup|sure|ok|okay)[,.\s]+(?:please|go ahead|send it|do it|add it|book it|save it|create it|delete it|move it|schedule it|confirm)|"
+    r"(?:add|book|save|send|create|schedule|delete|move|confirm)\s+(?:it|that|this|now|the (?:event|calendar event|email|message|booking)(?:\s+now)?)|"
+    r"yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|go ahead|do it|send it|add it|book it|save it|create it|schedule it|"
     r"please do|sounds good|approved?|proceed|that's right|thats right|affirmative"
     r")[.!,\s]*$",
     re.IGNORECASE,
 )
+
+_LEADING_YES_PATTERN = re.compile(r"^\s*(?:yes|yeah|yep|yup)\b", re.IGNORECASE)
 
 NEGATIVE_PATTERN = re.compile(
     r"^\s*(?:"
@@ -35,7 +40,15 @@ NEGATIVE_PATTERN = re.compile(
 def is_affirmative(utterance: str) -> bool:
     if not utterance:
         return False
-    return bool(AFFIRMATIVE_PATTERN.match(utterance.strip()))
+    text = utterance.strip()
+    if _NEGATION_WORDS.search(text):
+        return False
+    if AFFIRMATIVE_PATTERN.match(text):
+        return True
+    # Handle minor STT glitches on short replies starting with yes/yeah (e.g. "Yeah. Sengig.")
+    if _LEADING_YES_PATTERN.match(text) and len(text.split()) <= 4 and "?" not in text:
+        return True
+    return False
 
 
 def is_negative(utterance: str) -> bool:

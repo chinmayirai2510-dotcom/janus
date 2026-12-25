@@ -61,8 +61,8 @@ class Settings(BaseSettings):
     owner_voice: str = "en-US-Neural2-D"
 
     # Abuse & quota limits
-    max_call_seconds: int = 300
-    max_tokens_per_call: int = 80000
+    max_call_seconds: int = 600
+    max_tokens_per_call: int = 200000
     max_bookings_per_caller_per_day: int = 3
     max_auth_attempts: int = 3
     auth_lockout_seconds: int = 900
