@@ -64,12 +64,15 @@ def create_app() -> FastAPI:
         return FileResponse(SIM_HTML)
 
     def _public_ws_url(request: Request) -> str:
+        from urllib.parse import urlparse
+
         base = (settings.public_base_url or str(request.base_url)).rstrip("/")
         if base.startswith("https://"):
             return "wss://" + base[len("https://"):] + "/ws"
         if base.startswith("http://"):
             return "ws://" + base[len("http://"):] + "/ws"
-        return base + "/ws"
+        parsed = urlparse(base)
+        return f"wss://{parsed.netloc}/ws" if parsed.netloc else base + "/ws"
 
     def _xml(body: str, status_code: int = 200) -> Response:
         return Response(content=body, media_type="application/xml", status_code=status_code)
@@ -82,10 +85,19 @@ def create_app() -> FastAPI:
         url = f"{base}{request.url.path}"
         if request.url.query:
             url += f"?{request.url.query}"
-        return validate_twilio_signature(
+        if validate_twilio_signature(
             auth_token=settings.twilio_auth_token,
             signature_header=sig,
             url=url,
+            params=params,
+        ):
+            return True
+        # Also allow root-relative or trailing-slash variant just in case proxy rewrites URL
+        alt_url = str(request.url)
+        return validate_twilio_signature(
+            auth_token=settings.twilio_auth_token,
+            signature_header=sig,
+            url=alt_url,
             params=params,
         )
 
@@ -98,28 +110,34 @@ def create_app() -> FastAPI:
 
     @app.post("/twilio/voice")
     async def twilio_voice(request: Request):
+        from html import escape
+
         params = await _parse_twilio_form(request)
         if not await _check_twilio_webhook_sig(request, params):
             return Response(content="Invalid Twilio signature", status_code=403)
 
-        greeting = (
+        greeting = escape(
             f"Hi, this is Janus, an AI assistant for {settings.owner_name}. "
             "This call may be logged. If you have a passcode, enter it now followed by pound. "
             "Otherwise, stay on the line."
         )
+        base = (settings.public_base_url or str(request.base_url)).rstrip("/")
+        route_url = escape(f"{base}/twilio/route", quote=True)
         twiml = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             "<Response>"
-            '<Gather input="dtmf" numDigits="6" finishOnKey="#" timeout="4" action="/twilio/route" method="POST">'
+            f'<Gather input="dtmf" numDigits="6" finishOnKey="#" timeout="4" action="{route_url}" method="POST">'
             f"<Say>{greeting}</Say>"
             "</Gather>"
-            '<Redirect method="POST">/twilio/route</Redirect>'
+            f'<Redirect method="POST">{route_url}</Redirect>'
             "</Response>"
         )
         return _xml(twiml)
 
     @app.post("/twilio/route")
     async def twilio_route(request: Request):
+        from html import escape
+
         params = await _parse_twilio_form(request)
         if not await _check_twilio_webhook_sig(request, params):
             return Response(content="Invalid Twilio signature", status_code=403)
@@ -144,7 +162,7 @@ def create_app() -> FastAPI:
             ttl_seconds=120,
             caller_number=caller_number,
         )
-        ws_url = _public_ws_url(request)
+        ws_url = escape(_public_ws_url(request), quote=True)
 
         if face == "owner":
             tts_provider = settings.owner_tts_provider
@@ -164,17 +182,21 @@ def create_app() -> FastAPI:
             else:
                 welcome = "Who is calling, and how can I help you today?"
 
+        # Normalize Twilio ConversationRelay provider casing
+        provider_map = {"google": "Google", "elevenlabs": "ElevenLabs", "amazon": "Amazon"}
+        tts_provider_norm = provider_map.get(tts_provider.lower(), tts_provider)
+
         twiml = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             "<Response>"
             "<Connect>"
             f'<ConversationRelay url="{ws_url}" '
-            f'welcomeGreeting="{welcome}" '
-            f'ttsProvider="{tts_provider}" '
-            f'voice="{voice}" '
+            f'welcomeGreeting="{escape(welcome, quote=True)}" '
+            f'ttsProvider="{escape(tts_provider_norm, quote=True)}" '
+            f'voice="{escape(voice, quote=True)}" '
             'interruptible="any" '
             'dtmfDetection="true">'
-            f'<Parameter name="faceToken" value="{token}" />'
+            f'<Parameter name="faceToken" value="{escape(token, quote=True)}" />'
             "</ConversationRelay>"
             "</Connect>"
             "</Response>"
