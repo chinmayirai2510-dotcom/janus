@@ -10,10 +10,22 @@ from tools.base import ToolContext, ToolSpec
 
 def build_owner_gmail_tools(ctx: ToolContext) -> list[ToolSpec]:
     def read_emails(important_only: bool = True, limit: int = 5) -> dict[str, Any]:
+        gsvcs = ctx.extra.get("google_services")
+        if gsvcs is not None:
+            from tools.google_adapters import google_list_emails
+
+            q = "is:important" if important_only else "in:inbox"
+            return {"ok": True, "source": "gmail", "emails": google_list_emails(gsvcs, query=q, limit=limit)}
         emails = ctx.db.list_emails(important_only=bool(important_only), limit=max(1, min(int(limit), 10)))
         return {"ok": True, "emails": emails}
 
     def draft_email(recipient: str, subject: str, body: str) -> dict[str, Any]:
+        gsvcs = ctx.extra.get("google_services")
+        if gsvcs is not None:
+            from tools.google_adapters import google_draft_email
+
+            saved = google_draft_email(gsvcs, recipient=recipient, subject=subject, body=body)
+            return {"ok": True, "status": "draft_saved", "source": "gmail", "draft": saved}
         email_id = f"draft-{secrets.token_hex(4)}"
         saved = ctx.db.save_email(
             email_id=email_id,

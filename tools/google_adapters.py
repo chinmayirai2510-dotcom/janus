@@ -70,3 +70,137 @@ def google_integration_status(*, use_real_google: bool, credentials_path: str = 
         "token_path": str(tok_path),
         "scopes": GOOGLE_SCOPES,
     }
+
+
+def _rfc2822_base64(*, recipient: str, subject: str, body: str) -> str:
+    import base64
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["To"] = recipient
+    msg["Subject"] = subject
+    msg.set_content(body)
+    return base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+
+
+def google_send_email(svcs: dict[str, Any], *, recipient: str, subject: str, body: str) -> dict[str, Any]:
+    raw = _rfc2822_base64(recipient=recipient, subject=subject, body=body)
+    sent = svcs["gmail"].users().messages().send(userId="me", body={"raw": raw}).execute()
+    return {"id": sent.get("id", ""), "recipient": recipient, "subject": subject, "body": body, "is_sent": True}
+
+
+def google_draft_email(svcs: dict[str, Any], *, recipient: str, subject: str, body: str) -> dict[str, Any]:
+    raw = _rfc2822_base64(recipient=recipient, subject=subject, body=body)
+    draft = svcs["gmail"].users().drafts().create(userId="me", body={"message": {"raw": raw}}).execute()
+    return {"id": draft.get("id", ""), "recipient": recipient, "subject": subject, "body": body, "is_draft": True}
+
+
+def google_list_emails(svcs: dict[str, Any], *, query: str = "", limit: int = 5) -> list[dict[str, Any]]:
+    res = svcs["gmail"].users().messages().list(userId="me", q=query, maxResults=max(1, min(int(limit), 10))).execute()
+    items: list[dict[str, Any]] = []
+    for ref in res.get("messages") or []:
+        m = (
+            svcs["gmail"]
+            .users()
+            .messages()
+            .get(userId="me", id=ref["id"], format="metadata", metadataHeaders=["From", "Subject"])
+            .execute()
+        )
+        headers = {h["name"].lower(): h["value"] for h in m.get("payload", {}).get("headers", [])}
+        items.append(
+            {
+                "id": m.get("id", ""),
+                "sender": headers.get("from", ""),
+                "subject": headers.get("subject", "(no subject)"),
+                "body": m.get("snippet", ""),
+            }
+        )
+    return items
+
+
+def google_list_events(svcs: dict[str, Any], *, time_min: str, time_max: str, max_results: int = 15) -> list[dict[str, Any]]:
+    res = (
+        svcs["calendar"]
+        .events()
+        .list(
+            calendarId="primary",
+            timeMin=time_min,
+            timeMax=time_max,
+            singleEvents=True,
+            orderBy="startTime",
+            maxResults=max_results,
+        )
+        .execute()
+    )
+    out: list[dict[str, Any]] = []
+    for ev in res.get("items") or []:
+        start = ev.get("start", {})
+        end = ev.get("end", {})
+        out.append(
+            {
+                "id": ev.get("id", ""),
+                "title": ev.get("summary", "(busy)"),
+                "start_iso": start.get("dateTime") or start.get("date", ""),
+                "end_iso": end.get("dateTime") or end.get("date", ""),
+                "attendees": ", ".join(a.get("email", "") for a in ev.get("attendees") or []),
+                "location": ev.get("location", ""),
+                "notes": ev.get("description", ""),
+            }
+        )
+    return out
+
+
+def google_create_event(
+    svcs: dict[str, Any],
+    *,
+    title: str,
+    start_iso: str,
+    end_iso: str,
+    attendees: str = "",
+    notes: str = "",
+    timezone_name: str = "UTC",
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "summary": title,
+        "description": notes,
+        "start": {"dateTime": start_iso, "timeZone": timezone_name},
+        "end": {"dateTime": end_iso, "timeZone": timezone_name},
+    }
+    att_list = [{"email": e.strip()} for e in attendees.split(",") if e.strip()]
+    if att_list:
+        body["attendees"] = att_list
+    created = svcs["calendar"].events().insert(calendarId="primary", body=body).execute()
+    return {
+        "id": created.get("id", ""),
+        "title": created.get("summary", title),
+        "start_iso": created.get("start", {}).get("dateTime", start_iso),
+        "end_iso": created.get("end", {}).get("dateTime", end_iso),
+        "html_link": created.get("htmlLink", ""),
+    }
+
+
+def google_delete_event(svcs: dict[str, Any], *, event_id: str) -> bool:
+    svcs["calendar"].events().delete(calendarId="primary", eventId=event_id).execute()
+    return True
+
+
+def google_list_tasks(svcs: dict[str, Any], *, include_completed: bool = False) -> list[dict[str, Any]]:
+    res = svcs["tasks"].tasks().list(tasklist="@default", showCompleted=bool(include_completed), maxResults=20).execute()
+    return [
+        {
+            "id": t.get("id", ""),
+            "title": t.get("title", ""),
+            "due_iso": t.get("due", ""),
+            "notes": t.get("notes", ""),
+            "completed": t.get("status") == "completed",
+        }
+        for t in res.get("items") or []
+    ]
+
+
+def google_add_task(svcs: dict[str, Any], *, title: str, due_iso: str = "", notes: str = "") -> dict[str, Any]:
+    body: dict[str, Any] = {"title": title, "notes": notes}
+    if due_iso:
+        body["due"] = due_iso
+    t = svcs["tasks"].tasks().insert(tasklist="@default", body=body).execute()
+    return {"id": t.get("id", ""), "title": t.get("title", title), "due_iso": t.get("due", ""), "completed": False}

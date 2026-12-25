@@ -47,6 +47,19 @@ class CallOrchestrator:
         self.confirmation_gate = ConfirmationGate()
         self.dtmf_buffer: str = ""
         self.last_tool_calls: list[dict[str, Any]] = []
+        self._google_services: dict[str, Any] | None = None
+        if self.settings.use_real_google:
+            try:
+                from tools.google_adapters import build_google_services
+
+                self._google_services = build_google_services(
+                    credentials_path=self.settings.google_credentials_path,
+                    token_path=self.settings.google_token_path,
+                )
+            except Exception as exc:
+                import logging
+
+                logging.getLogger("janus.orchestrator").warning("Real Google init failed, using local DB: %s", exc)
         self.session: FaceSession = self._create_face_session(initial_face)
         self.active_db.start_call(self.call_sid, self.caller_number, initial_face, int(self.started_at))
 
@@ -65,6 +78,8 @@ class CallOrchestrator:
             max_bookings_per_caller_per_day=self.settings.max_bookings_per_caller_per_day,
             blocked_numbers=self.settings.blocked_number_set,
         )
+        # NEVER give real Google services to DEMO or STRANGER sessions!
+        owner_google = self._google_services if face == "owner" else None
         ctx = ToolContext(
             call_sid=self.call_sid,
             caller_number=self.caller_number,
@@ -73,6 +88,7 @@ class CallOrchestrator:
             db=target_db,
             rate_limiter=rate_limiter,
             confirmation_gate=self.confirmation_gate if face in ("owner", "demo") else None,
+            extra={"google_services": owner_google, "timezone": self.settings.timezone},
         )
         if face == "owner":
             return build_owner_session(
@@ -143,7 +159,28 @@ class CallOrchestrator:
     async def _execute_confirmed_action(self, action) -> dict[str, Any]:
         """Server-side execution AFTER explicit caller confirmation."""
         db = self.active_db
+        gsvcs = self._google_services if self.session.face == "owner" else None
+
         if action.tool_name == "send_email":
+            if gsvcs is not None:
+                from tools.google_adapters import google_send_email
+
+                sent = google_send_email(
+                    gsvcs,
+                    recipient=action.args["recipient"],
+                    subject=action.args["subject"],
+                    body=action.args["body"],
+                )
+                db.save_email(
+                    email_id=sent["id"] or f"sent-{secrets.token_hex(4)}",
+                    sender=self.settings.owner_email,
+                    recipient=action.args["recipient"],
+                    subject=action.args["subject"],
+                    body=action.args["body"],
+                    is_draft=False,
+                    is_sent=True,
+                )
+                return {"ok": True, "status": "sent", "email": sent, "speak": f"Sent your email to {action.args['recipient']} via Gmail."}
             saved = db.save_email(
                 email_id=f"sent-{secrets.token_hex(4)}",
                 sender=self.settings.owner_email,
@@ -155,6 +192,19 @@ class CallOrchestrator:
             )
             return {"ok": True, "status": "sent", "email": saved, "speak": f"Sent your email to {action.args['recipient']}."}
         if action.tool_name == "create_event":
+            if gsvcs is not None:
+                from tools.google_adapters import google_create_event
+
+                ev = google_create_event(
+                    gsvcs,
+                    title=action.args["title"],
+                    start_iso=action.args["start_iso"],
+                    end_iso=action.args["end_iso"],
+                    attendees=action.args.get("attendees", ""),
+                    notes=action.args.get("notes", ""),
+                    timezone_name=self.settings.timezone,
+                )
+                return {"ok": True, "status": "created", "event": ev, "speak": f"Done, I added {action.args['title']} to your Google Calendar."}
             ev = db.create_event(event_id=f"evt-{secrets.token_hex(4)}", **action.args)
             return {"ok": True, "status": "created", "event": ev, "speak": f"Done, I created {action.args['title']} on your calendar."}
         if action.tool_name == "move_event":
@@ -163,6 +213,11 @@ class CallOrchestrator:
                 return {"ok": False, "status": "not_found", "speak": "I couldn't find that event anymore."}
             return {"ok": True, "status": "moved", "event": ev, "speak": "Done, I moved that event."}
         if action.tool_name == "delete_event":
+            if gsvcs is not None:
+                from tools.google_adapters import google_delete_event
+
+                google_delete_event(gsvcs, event_id=action.args["event_id"])
+                return {"ok": True, "status": "deleted", "speak": "Done, I deleted that event from Google Calendar."}
             deleted = db.delete_event(action.args["event_id"])
             return {"ok": deleted, "status": "deleted" if deleted else "not_found", "speak": "Done, I deleted that event." if deleted else "I couldn't find that event."}
         if action.tool_name == "confirm_booking":

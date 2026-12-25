@@ -9,10 +9,21 @@ from tools.base import ToolContext, ToolSpec
 
 def build_owner_task_tools(ctx: ToolContext) -> list[ToolSpec]:
     def list_tasks(include_completed: bool = False) -> dict[str, Any]:
+        gsvcs = ctx.extra.get("google_services")
+        if gsvcs is not None:
+            from tools.google_adapters import google_list_tasks
+
+            return {"ok": True, "source": "google_tasks", "tasks": google_list_tasks(gsvcs, include_completed=bool(include_completed))}
         tasks = ctx.db.list_tasks(include_completed=bool(include_completed))
         return {"ok": True, "tasks": tasks}
 
     def add_task(title: str, due_iso: str = "", notes: str = "") -> dict[str, Any]:
+        gsvcs = ctx.extra.get("google_services")
+        if gsvcs is not None:
+            from tools.google_adapters import google_add_task
+
+            task = google_add_task(gsvcs, title=title.strip(), due_iso=due_iso.strip(), notes=notes.strip())
+            return {"ok": True, "status": "added", "source": "google_tasks", "task": task}
         task = ctx.db.add_task(title=title.strip(), due_iso=due_iso.strip(), notes=notes.strip())
         return {"ok": True, "status": "added", "task": task}
 

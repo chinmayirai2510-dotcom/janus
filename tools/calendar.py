@@ -175,6 +175,11 @@ def build_owner_calendar_tools(ctx: ToolContext) -> list[ToolSpec]:
     def read_calendar(days_ahead: int = 3) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         end = now + timedelta(days=max(1, min(int(days_ahead), 14)))
+        gsvcs = ctx.extra.get("google_services")
+        if gsvcs is not None:
+            from tools.google_adapters import google_list_events
+
+            return {"ok": True, "source": "google_calendar", "events": google_list_events(gsvcs, time_min=now.isoformat(), time_max=end.isoformat())}
         events = ctx.db.list_events(start_iso=now.isoformat(), end_iso=end.isoformat())
         return {"ok": True, "events": events}
 
