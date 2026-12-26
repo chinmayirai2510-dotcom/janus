@@ -28,9 +28,21 @@ def resolve_google_paths(credentials_path: str = "", token_path: str = "") -> tu
 
 
 def load_google_credentials(*, credentials_path: str = "", token_path: str = ""):
-    """Load and refresh stored OAuth2 user credentials without opening a browser."""
+    """Load and refresh stored OAuth2 user credentials without opening a browser.
+
+    Also supports `GOOGLE_TOKEN_JSON` env var for stateless cloud hosts (e.g. Render).
+    """
+    import json
+    import os
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
+
+    env_token = os.environ.get("GOOGLE_TOKEN_JSON", "").strip()
+    if env_token:
+        creds = Credentials.from_authorized_user_info(json.loads(env_token), GOOGLE_SCOPES)
+        if not creds.valid and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+        return creds
 
     _, tok_path = resolve_google_paths(credentials_path, token_path)
     if not tok_path.exists():

@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: janus-voice-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: ENV
+        value: production
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_MODEL
+        value: qwen/qwen3.8-27b
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: TWILIO_VALIDATE_SIGNATURE
+        value: "true"
+      - key: USE_REAL_GOOGLE
+        value: "true"
+      - key: STRANGER_TTS_PROVIDER
+        value: google
+      - key: STRANGER_VOICE
+        value: en-US-Chirp3-HD-Aoede
+      - key: OWNER_TTS_PROVIDER
+        value: google
+      - key: OWNER_VOICE
+        value: en-US-Chirp3-HD-Charon
