@@ -38,10 +38,16 @@
   - [x] Hands-free Live Call Mode in `/sim` (continuous STT, live interim caption, silence endpointing, auto-listen after TTS, distinct natural voices, pulsing orb, `AI: MOCK` warning banner)
   - [x] Mermaid architecture diagram (`docs/architecture.md`)
   - [x] **15/15 pytest tests** and **4/4 CLI scenarios** passing
-- [ ] **Phase 4: Twilio Plug-in** (BLOCKED until user says "Twilio is ready")
-- [ ] **Phase 5: Latency/Naturalness & Stretch Features**
-- [ ] **Phase 6: Always-On Hosting**
-- [ ] **Phase 7: Submission Kit**
+- [x] **Phase 4: Twilio Plug-in** (`/twilio/voice`, `/twilio/route`, `/twilio/sms`, signed `faceToken`, `X-Twilio-Signature`, real phone calls verified!)
+- [x] **Phase 5: Speed, Voice & Wow Features**
+  - [x] Groq primary (`qwen/qwen3.8-27b`, ~309ms; `openai/gpt-oss-120b` fallback) + Gemini backup (`gemini-3.8-flash` → `gemini-3.7-flash` → `gemini-3.6-flash` → `gemini-3.5-flash`)
+  - [x] Google **Chirp3-HD** voices (`en-US-Chirp3-HD-Aoede` / `en-US-Chirp3-HD-Charon`)
+  - [x] Sentence-by-sentence streaming over ConversationRelay + `<Gather timeout="3">`
+  - [x] Real Google Calendar, Gmail, Tasks reads/writes wired to OWNER face only (`USE_REAL_GOOGLE=true`)
+  - [x] `find_contact_email`, Live SMS Whisper Bridge (`core/whisper.py`), Live `/dashboard`, spam scoring, scheduling-rule enforcement
+- [x] **Phase 6: Free Hosting Prep (No Credit Card)**
+  - [x] `render.yaml`, `requirements.txt`, `GOOGLE_TOKEN_JSON` env-var support
+- [x] **Phase 7: Submission Kit** (`README.md`, `docs/architecture.md`, `docs/DEVPOST_SUBMISSION.md`, `scripts/secrets_scan.py`)
 
 ## Current Status
 Phases 0, 1, and 2 are complete and verified (`13 passed`, `4/4 scenarios passed`).
