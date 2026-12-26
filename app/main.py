@@ -109,6 +109,106 @@ def create_app() -> FastAPI:
             }
         )
 
+    @app.get("/api/workspaces")
+    async def list_workspaces_api():
+        return JSONResponse({"workspaces": owner_db.list_workspaces(include_secrets=False)})
+
+    @app.post("/api/workspaces")
+    async def create_workspace_api(request: Request):
+        from core.auth import hash_passcode
+
+        body = await request.json()
+        owner_name = str(body.get("owner_name", "")).strip()
+        owner_email = str(body.get("owner_email", "")).strip()
+        tz = str(body.get("timezone", "UTC")).strip() or "UTC"
+        passcode = str(body.get("passcode", "")).strip()
+
+        if not owner_name:
+            return JSONResponse({"ok": False, "error": "Name is required."}, status_code=400)
+        if not passcode.isdigit() or not (4 <= len(passcode) <= 6):
+            return JSONResponse({"ok": False, "error": "Passcode must be 4 to 6 digits."}, status_code=400)
+
+        ws_id = f"ws-{secrets.token_hex(4)}"
+        ws = owner_db.create_workspace(
+            workspace_id=ws_id,
+            owner_name=owner_name,
+            owner_email=owner_email,
+            timezone_name=tz,
+            passcode_hash=hash_passcode(passcode),
+        )
+        # Initialize the isolated workspace SQLite DB immediately
+        ws_db_path = Path(settings.db_path).parent / "workspaces" / f"{ws_id}.db"
+        JanusDB(ws_db_path).close()
+        return JSONResponse({"ok": True, "workspace": ws, "connect_google_url": f"/auth/google/start?workspace_id={ws_id}"})
+
+    def _load_web_client_config() -> dict | None:
+        import json
+        import os
+        from tools.google_adapters import resolve_google_paths
+
+        env_creds = os.environ.get("GOOGLE_CREDENTIALS_JSON", "").strip()
+        if env_creds:
+            return json.loads(env_creds)
+        creds_path, _ = resolve_google_paths(settings.google_credentials_path, settings.google_token_path)
+        if creds_path.exists():
+            return json.loads(creds_path.read_text(encoding="utf-8"))
+        return None
+
+    @app.get("/auth/google/start")
+    async def google_oauth_start(request: Request, workspace_id: str):
+        from fastapi.responses import RedirectResponse
+        from core.crypto import sign_oauth_state
+        from tools.google_adapters import GOOGLE_WEB_SCOPES
+
+        ws = owner_db.get_workspace(workspace_id)
+        if not ws:
+            return JSONResponse({"ok": False, "error": "Workspace not found"}, status_code=404)
+        client_config = _load_web_client_config()
+        if not client_config:
+            return JSONResponse(
+                {"ok": False, "error": "Server missing Google OAuth client config (credentials.json or GOOGLE_CREDENTIALS_JSON)."},
+                status_code=500,
+            )
+        from google_auth_oauthlib.flow import Flow
+
+        base = (settings.public_base_url or str(request.base_url)).rstrip("/")
+        redirect_uri = f"{base}/auth/google/callback"
+        flow = Flow.from_client_config(client_config, scopes=GOOGLE_WEB_SCOPES, redirect_uri=redirect_uri)
+        state = sign_oauth_state(secret=settings.token_signing_secret, workspace_id=workspace_id)
+        auth_url, _ = flow.authorization_url(
+            access_type="offline",
+            include_granted_scopes="true",
+            prompt="consent",
+            state=state,
+        )
+        return RedirectResponse(url=auth_url)
+
+    @app.get("/auth/google/callback")
+    async def google_oauth_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        from fastapi.responses import RedirectResponse
+        from core.crypto import encrypt_secret, verify_oauth_state
+        from tools.google_adapters import GOOGLE_WEB_SCOPES
+
+        if error or not code or not state:
+            return RedirectResponse(url="/dashboard?google_error=" + (error or "missing_params"))
+        try:
+            workspace_id = verify_oauth_state(secret=settings.token_signing_secret, state=state)
+        except ValueError:
+            return RedirectResponse(url="/dashboard?google_error=invalid_state")
+        client_config = _load_web_client_config()
+        if not client_config:
+            return RedirectResponse(url="/dashboard?google_error=missing_server_config")
+
+        from google_auth_oauthlib.flow import Flow
+
+        base = (settings.public_base_url or str(request.base_url)).rstrip("/")
+        redirect_uri = f"{base}/auth/google/callback"
+        flow = Flow.from_client_config(client_config, scopes=GOOGLE_WEB_SCOPES, redirect_uri=redirect_uri)
+        flow.fetch_token(code=code)
+        enc_tok = encrypt_secret(flow.credentials.to_json(), settings.token_signing_secret)
+        owner_db.set_workspace_google_token(workspace_id, enc_tok)
+        return RedirectResponse(url=f"/dashboard?google_connected={workspace_id}")
+
     @app.post("/twilio/sms")
     async def twilio_sms(request: Request):
         from html import escape
@@ -212,8 +312,9 @@ def create_app() -> FastAPI:
 
         face = "stranger"
         reason = "empty"
+        workspace_id = ""
         if digits:
-            face, reason = auth_service.verify_digit_passcode(
+            face, reason, workspace_id = auth_service.verify_digit_passcode_with_workspace(
                 call_sid=call_sid,
                 caller_number=caller_number,
                 digits=digits,
@@ -225,13 +326,20 @@ def create_app() -> FastAPI:
             face=face,
             ttl_seconds=120,
             caller_number=caller_number,
+            workspace_id=workspace_id,
         )
         ws_url = escape(_public_ws_url(request), quote=True)
+
+        greet_name = settings.owner_name
+        if workspace_id:
+            ws_row = owner_db.get_workspace(workspace_id)
+            if ws_row:
+                greet_name = ws_row["owner_name"]
 
         if face == "owner":
             tts_provider = settings.owner_tts_provider
             voice = settings.owner_voice
-            welcome = f"Welcome back, {settings.owner_name}. Checking what happened while you were away."
+            welcome = f"Welcome back, {greet_name}. Checking what happened while you were away."
         elif face == "demo":
             tts_provider = settings.owner_tts_provider
             voice = settings.owner_voice
@@ -406,6 +514,7 @@ def create_app() -> FastAPI:
                         call_sid=verified.call_sid,
                         caller_number=verified.caller_number or event.from_number,
                         initial_face=verified.face,
+                        workspace_id=verified.workspace_id,
                     )
                     orchestrator.session.append_assistant(orchestrator.session.greeting)
                     continue

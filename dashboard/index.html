@@ -177,6 +177,22 @@
     </section>
   </div>
 
+  <section class="card" style="margin-bottom:14px">
+    <h2>Create Your Own Personal Assistant (Multi-Tenant Workspaces)</h2>
+    <form id="wsForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end">
+      <div><label style="font-size:11px;color:#8ea0b8">Your Name</label><input id="wsName" required placeholder="e.g. Sam" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid #253046;background:#0e1420;color:#e6edf7" /></div>
+      <div><label style="font-size:11px;color:#8ea0b8">Email</label><input id="wsEmail" type="email" placeholder="sam@example.com" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid #253046;background:#0e1420;color:#e6edf7" /></div>
+      <div><label style="font-size:11px;color:#8ea0b8">Timezone</label><input id="wsTz" value="Asia/Kolkata" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid #253046;background:#0e1420;color:#e6edf7" /></div>
+      <div><label style="font-size:11px;color:#8ea0b8">Passcode (4-6 digits)</label><input id="wsPin" required pattern="\d{4,6}" placeholder="4829" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid #253046;background:#0e1420;color:#e6edf7" /></div>
+      <button type="submit" style="padding:9px 14px;border-radius:8px;border:1px solid #3b82f6;background:#2563eb;color:#fff;font-weight:700;cursor:pointer">Create Assistant</button>
+    </form>
+    <div id="wsStatus" style="font-size:12px;color:#6ee7b7;margin-top:8px"></div>
+    <table style="margin-top:10px">
+      <thead><tr><th>Owner</th><th>Timezone</th><th>Google</th><th>Action</th></tr></thead>
+      <tbody id="wsBody"></tbody>
+    </table>
+  </section>
+
   <section class="card">
     <h2>Live SMS Whisper Bridge</h2>
     <table>
@@ -218,9 +234,47 @@
         document.getElementById("whispersBody").innerHTML = (d.whispers || []).map(w =>
           `<tr><td><code>${esc(w.request_id)}</code></td><td>${esc(w.caller_name)}</td><td>${esc(w.reason)}</td><td>${esc(w.status)}</td><td>${esc(w.owner_reply || "—")}</td></tr>`
         ).join("") || `<tr><td colspan="5" style="color:#8ea0b8">No whisper requests yet.</td></tr>`;
+
+        const wsRes = await fetch("/api/workspaces");
+        const wsData = await wsRes.json();
+        document.getElementById("wsBody").innerHTML = (wsData.workspaces || []).map(w =>
+          `<tr><td><strong>${esc(w.owner_name)}</strong><br/><span style="color:#8ea0b8;font-size:11px">${esc(w.owner_email)}</span></td><td>${esc(w.timezone)}</td><td><span class="tag ${w.google_connected ? "owner" : "normal"}">${w.google_connected ? "Connected" : "Not connected"}</span></td><td><a href="/auth/google/start?workspace_id=${encodeURIComponent(w.id)}" style="color:#93c5fd;font-size:12px;font-weight:600;text-decoration:none">${w.google_connected ? "Reconnect Google" : "Connect Google"}</a></td></tr>`
+        ).join("") || `<tr><td colspan="4" style="color:#8ea0b8">No custom workspaces yet — create one above!</td></tr>`;
       } catch (e) {
         document.getElementById("statusText").textContent = "Disconnected";
       }
+    }
+    document.getElementById("wsForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const status = document.getElementById("wsStatus");
+      const res = await fetch("/api/workspaces", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          owner_name: document.getElementById("wsName").value,
+          owner_email: document.getElementById("wsEmail").value,
+          timezone: document.getElementById("wsTz").value,
+          passcode: document.getElementById("wsPin").value,
+        }),
+      });
+      const out = await res.json();
+      if (!out.ok) {
+        status.style.color = "#fca5a5";
+        status.textContent = out.error || "Could not create workspace.";
+        return;
+      }
+      status.style.color = "#6ee7b7";
+      status.textContent = `Created workspace for ${out.workspace.owner_name}! Click "Connect Google" below to link Gmail, Calendar, Tasks & Contacts.`;
+      e.target.reset();
+      refresh();
+    });
+    const params = new URLSearchParams(location.search);
+    if (params.get("google_connected")) {
+      document.getElementById("wsStatus").textContent = "Google account connected & encrypted!";
+    } else if (params.get("google_error")) {
+      const s = document.getElementById("wsStatus");
+      s.style.color = "#fca5a5";
+      s.textContent = "Google connection failed: " + params.get("google_error");
     }
     refresh();
     setInterval(refresh, 5000);

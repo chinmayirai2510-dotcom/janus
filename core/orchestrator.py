@@ -35,6 +35,7 @@ class CallOrchestrator:
         call_sid: str,
         caller_number: str,
         initial_face: FaceType = "stranger",
+        workspace_id: str = "",
     ) -> None:
         self.settings = settings
         self.owner_db = owner_db
@@ -43,12 +44,19 @@ class CallOrchestrator:
         self.llm = llm
         self.call_sid = call_sid
         self.caller_number = caller_number or "unknown"
+        self.workspace_id = workspace_id
+        self.workspace_db: JanusDB | None = None
+        self.workspace_owner_name = settings.owner_name
+        self.workspace_owner_email = settings.owner_email
+        self.workspace_timezone = settings.timezone
         self.started_at = time.time()
         self.confirmation_gate = ConfirmationGate()
         self.dtmf_buffer: str = ""
         self.last_tool_calls: list[dict[str, Any]] = []
         self._google_services: dict[str, Any] | None = None
-        if self.settings.use_real_google:
+        if workspace_id:
+            self._load_workspace(workspace_id)
+        elif self.settings.use_real_google:
             try:
                 from tools.google_adapters import build_google_services
 
@@ -63,14 +71,43 @@ class CallOrchestrator:
         self.session: FaceSession = self._create_face_session(initial_face)
         self.active_db.start_call(self.call_sid, self.caller_number, initial_face, int(self.started_at))
 
+    def _load_workspace(self, workspace_id: str) -> None:
+        """Load an isolated per-user workspace DB and decrypted Google OAuth services."""
+        from pathlib import Path
+        from core.crypto import decrypt_secret
+
+        ws = self.owner_db.get_workspace(workspace_id)
+        if not ws:
+            return
+        self.workspace_id = workspace_id
+        self.workspace_owner_name = ws["owner_name"]
+        self.workspace_owner_email = ws.get("owner_email", "")
+        self.workspace_timezone = ws.get("timezone", "UTC")
+        ws_path = Path(self.settings.db_path).parent / "workspaces" / f"{workspace_id}.db"
+        self.workspace_db = JanusDB(ws_path)
+        self._google_services = None
+        enc_tok = ws.get("google_token_encrypted", "")
+        if enc_tok:
+            try:
+                from tools.google_adapters import build_google_services_from_token_json
+
+                tok_json = decrypt_secret(enc_tok, self.settings.token_signing_secret)
+                self._google_services = build_google_services_from_token_json(tok_json)
+            except Exception as exc:
+                import logging
+
+                logging.getLogger("janus.orchestrator").warning("Workspace %s Google init failed: %s", workspace_id, exc)
+
     @property
     def active_db(self) -> JanusDB:
         if self.session.face == "demo":
             return self.demo_db
+        if self.workspace_db is not None:
+            return self.workspace_db
         return self.owner_db
 
     def _create_face_session(self, face: FaceType) -> FaceSession:
-        target_db = self.demo_db if face == "demo" else self.owner_db
+        target_db = self.demo_db if face == "demo" else (self.workspace_db or self.owner_db)
         rate_limiter = RateLimiter(
             db=target_db,
             max_call_seconds=self.settings.max_call_seconds,
@@ -83,12 +120,12 @@ class CallOrchestrator:
         ctx = ToolContext(
             call_sid=self.call_sid,
             caller_number=self.caller_number,
-            owner_name=self.settings.owner_name,
-            owner_email=self.settings.owner_email,
+            owner_name=self.workspace_owner_name if self.workspace_id else self.settings.owner_name,
+            owner_email=self.workspace_owner_email if self.workspace_id else self.settings.owner_email,
             db=target_db,
             rate_limiter=rate_limiter,
             confirmation_gate=self.confirmation_gate if face in ("owner", "demo") else None,
-            extra={"google_services": owner_google, "timezone": self.settings.timezone},
+            extra={"google_services": owner_google, "timezone": self.workspace_timezone if self.workspace_id else self.settings.timezone},
         )
         if face == "owner":
             return build_owner_session(
@@ -121,19 +158,25 @@ class CallOrchestrator:
 
         code = self.dtmf_buffer
         self.dtmf_buffer = ""
-        face, reason = self.auth_service.verify_digit_passcode(
+        face, reason, ws_id = self.auth_service.verify_digit_passcode_with_workspace(
             call_sid=self.call_sid,
             caller_number=self.caller_number,
             digits=code,
         )
         if face in ("owner", "demo"):
             self.confirmation_gate.clear()
+            if ws_id:
+                self._load_workspace(ws_id)
+            else:
+                self.workspace_id = ""
+                self.workspace_db = None
             self.session = self._create_face_session(face)
             self.active_db.start_call(self.call_sid, self.caller_number, face, int(self.started_at))
             return {
                 "status": "switched",
                 "face": face,
                 "reason": reason,
+                "workspace_id": ws_id,
                 "speak": self.session.greeting,
                 "tools": self.session.tools.list_names(),
                 "voice": self.session.voice_name,

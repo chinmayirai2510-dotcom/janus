@@ -76,6 +76,7 @@ class FaceTokenPayload:
     face: FaceLiteral
     exp: int
     caller_number: str = ""
+    workspace_id: str = ""
 
 
 def sign_face_token(
@@ -85,6 +86,7 @@ def sign_face_token(
     face: FaceLiteral,
     ttl_seconds: int = 120,
     caller_number: str = "",
+    workspace_id: str = "",
     now: int | None = None,
 ) -> str:
     """Create a short-lived HMAC-SHA256 signed token binding face to callSid and expiry."""
@@ -96,6 +98,7 @@ def sign_face_token(
         "face": face,
         "exp": issued_at + ttl_seconds,
         "caller_number": caller_number,
+        "workspace_id": workspace_id,
     }
     payload_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     payload_b64 = _b64url_encode(payload_bytes)
@@ -131,6 +134,7 @@ def verify_face_token(
     call_sid = data.get("call_sid")
     exp = data.get("exp")
     caller_number = str(data.get("caller_number", ""))
+    workspace_id = str(data.get("workspace_id", ""))
 
     if face not in ("stranger", "owner", "demo"):
         raise ValueError("Invalid face in token")
@@ -150,6 +154,7 @@ def verify_face_token(
         face=face,
         exp=exp,
         caller_number=caller_number,
+        workspace_id=workspace_id,
     )
 
 
@@ -217,22 +222,21 @@ class AuthService:
         failures = self.db.count_recent_auth_failures(caller_number, since_ts=window_start)
         return failures >= self.max_attempts
 
-    def verify_digit_passcode(
+    def verify_digit_passcode_with_workspace(
         self,
         *,
         call_sid: str,
         caller_number: str,
         digits: str,
         now: int | None = None,
-    ) -> tuple[FaceLiteral, str]:
-        """Verify DTMF passcode. NEVER logs or returns the passcode itself.
+    ) -> tuple[FaceLiteral, str, str]:
+        """Verify DTMF passcode against owner, demo, and user-created workspaces.
 
-        Returns (face, reason) where reason is one of:
-        'owner_ok', 'demo_ok', 'empty', 'invalid', 'locked_out', 'max_call_attempts'.
+        Returns (face, reason, workspace_id). NEVER logs or returns the passcode itself.
         """
         current = int(time.time()) if now is None else int(now)
         if not digits:
-            return "stranger", "empty"
+            return "stranger", "empty", ""
 
         if self.is_locked_out(caller_number, now=current):
             self.db.record_auth_attempt(
@@ -242,11 +246,11 @@ class AuthService:
                 matched_face="locked_out",
                 ts=current,
             )
-            return "stranger", "locked_out"
+            return "stranger", "locked_out", ""
 
         call_failures = self.db.count_call_auth_failures(call_sid)
         if call_failures >= self.max_attempts:
-            return "stranger", "max_call_attempts"
+            return "stranger", "max_call_attempts", ""
 
         if self._owner_hash and verify_passcode(digits, self._owner_hash):
             self.db.record_auth_attempt(
@@ -256,7 +260,7 @@ class AuthService:
                 matched_face="owner",
                 ts=current,
             )
-            return "owner", "owner_ok"
+            return "owner", "owner_ok", ""
 
         if self._demo_hash and verify_passcode(digits, self._demo_hash):
             self.db.record_auth_attempt(
@@ -266,7 +270,19 @@ class AuthService:
                 matched_face="demo",
                 ts=current,
             )
-            return "demo", "demo_ok"
+            return "demo", "demo_ok", ""
+
+        # Check multi-tenant user-created workspaces
+        for ws in self.db.list_workspaces(include_secrets=True):
+            if verify_passcode(digits, ws.get("passcode_hash", "")):
+                self.db.record_auth_attempt(
+                    call_sid=call_sid,
+                    caller_number=caller_number or "unknown",
+                    success=True,
+                    matched_face="owner",
+                    ts=current,
+                )
+                return "owner", "workspace_ok", str(ws["id"])
 
         self.db.record_auth_attempt(
             call_sid=call_sid,
@@ -275,4 +291,21 @@ class AuthService:
             matched_face="none",
             ts=current,
         )
-        return "stranger", "invalid"
+        return "stranger", "invalid", ""
+
+    def verify_digit_passcode(
+        self,
+        *,
+        call_sid: str,
+        caller_number: str,
+        digits: str,
+        now: int | None = None,
+    ) -> tuple[FaceLiteral, str]:
+        """Backwards-compatible wrapper returning (face, reason)."""
+        face, reason, _ = self.verify_digit_passcode_with_workspace(
+            call_sid=call_sid,
+            caller_number=caller_number,
+            digits=digits,
+            now=now,
+        )
+        return face, reason

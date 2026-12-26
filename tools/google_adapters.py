@@ -16,6 +16,11 @@ GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/tasks",
 ]
 
+# Web multi-tenant OAuth scopes (adds Google Contacts read-only)
+GOOGLE_WEB_SCOPES = GOOGLE_SCOPES + [
+    "https://www.googleapis.com/auth/contacts.readonly",
+]
+
 DEFAULT_EXTERNAL_DIR = Path.home() / ".janus"
 DEFAULT_CREDENTIALS_PATH = DEFAULT_EXTERNAL_DIR / "credentials.json"
 DEFAULT_TOKEN_PATH = DEFAULT_EXTERNAL_DIR / "google_token.json"
@@ -69,6 +74,24 @@ def build_google_services(*, credentials_path: str = "", token_path: str = "") -
         "calendar": build("calendar", "v3", credentials=creds, cache_discovery=False),
         "gmail": build("gmail", "v1", credentials=creds, cache_discovery=False),
         "tasks": build("tasks", "v1", credentials=creds, cache_discovery=False),
+    }
+
+
+def build_google_services_from_token_json(token_json: str) -> dict[str, Any]:
+    """Build per-workspace Calendar, Gmail, Tasks, and Contacts clients from a decrypted token JSON string."""
+    import json
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    creds = Credentials.from_authorized_user_info(json.loads(token_json))
+    if not creds.valid and creds.expired and creds.refresh_token:
+        creds.refresh(Request())
+    return {
+        "calendar": build("calendar", "v3", credentials=creds, cache_discovery=False),
+        "gmail": build("gmail", "v1", credentials=creds, cache_discovery=False),
+        "tasks": build("tasks", "v1", credentials=creds, cache_discovery=False),
+        "people": build("people", "v1", credentials=creds, cache_discovery=False),
     }
 
 

@@ -122,6 +122,16 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
     ts INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY,
+    owner_name TEXT NOT NULL,
+    owner_email TEXT NOT NULL DEFAULT '',
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    passcode_hash TEXT NOT NULL,
+    google_token_encrypted TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_auth_caller_ts ON auth_attempts(caller_number, ts);
 CREATE INDEX IF NOT EXISTS idx_auth_call_sid ON auth_attempts(call_sid);
 CREATE INDEX IF NOT EXISTS idx_bookings_caller_ts ON bookings(caller_number, created_at);

@@ -453,6 +453,64 @@ class JanusDB:
         rows = self._conn.execute("SELECT key, value, updated_at FROM owner_settings ORDER BY key ASC").fetchall()
         return [dict(r) for r in rows]
 
+    # --- Multi-tenant Workspaces ---
+    def create_workspace(
+        self,
+        *,
+        workspace_id: str,
+        owner_name: str,
+        owner_email: str,
+        timezone_name: str,
+        passcode_hash: str,
+    ) -> dict[str, Any]:
+        ts = int(time.time())
+        self._conn.execute(
+            """INSERT INTO workspaces (id, owner_name, owner_email, timezone, passcode_hash, google_token_encrypted, created_at)
+               VALUES (?, ?, ?, ?, ?, '', ?)""",
+            (workspace_id, owner_name.strip(), owner_email.strip(), timezone_name.strip() or "UTC", passcode_hash, ts),
+        )
+        self._conn.commit()
+        return {
+            "id": workspace_id,
+            "owner_name": owner_name.strip(),
+            "owner_email": owner_email.strip(),
+            "timezone": timezone_name.strip() or "UTC",
+            "google_connected": False,
+            "created_at": ts,
+        }
+
+    def get_workspace(self, workspace_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM workspaces WHERE id = ?", (workspace_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_workspaces(self, *, include_secrets: bool = False) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT * FROM workspaces ORDER BY created_at DESC").fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            if include_secrets:
+                out.append(d)
+            else:
+                out.append(
+                    {
+                        "id": d["id"],
+                        "owner_name": d["owner_name"],
+                        "owner_email": d["owner_email"],
+                        "timezone": d["timezone"],
+                        "google_connected": bool(d.get("google_token_encrypted")),
+                        "created_at": d["created_at"],
+                    }
+                )
+        return out
+
+    def set_workspace_google_token(self, workspace_id: str, encrypted_token: str) -> bool:
+        cur = self._conn.execute(
+            "UPDATE workspaces SET google_token_encrypted = ? WHERE id = ?",
+            (encrypted_token, workspace_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
     def search_memories(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         tokens = [t for t in "".join(ch if ch.isalnum() else " " for ch in query).split() if t]
         if not tokens:
