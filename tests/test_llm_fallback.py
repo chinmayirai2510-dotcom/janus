@@ -46,3 +46,21 @@ async def test_fallback_chain_order_and_gemini_fallbacks():
     assert backup.called == 1
     assert resp.provider == "gemini"
     assert resp.text == "Backup replied."
+
+
+@pytest.mark.asyncio
+async def test_pass2_groq_429_falls_back_to_gemini():
+    primary = _FailingProvider()
+    backup = _SuccessProvider()
+    chain = FallbackLLMProvider(primary, [backup])
+    resp = await chain.generate(
+        system_prompt="sys",
+        messages=[{"role": "user", "content": "check my email"}],
+        tools=[],
+        tool_results=[{"name": "read_emails", "args": {}, "result": {"ok": True, "emails": []}}],
+        raw_model_content={"role": "assistant", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_emails", "arguments": "{}"}}]},
+    )
+    assert primary.called == 1
+    assert backup.called == 1
+    assert resp.provider == "gemini"
+    assert resp.text == "Backup replied."

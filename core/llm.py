@@ -253,21 +253,27 @@ class GeminiProvider(LLMProvider):
             # CRITICAL: reuse the exact raw model Content returned on pass 1 so thought_signature is preserved!
             if raw_model_content is not None:
                 contents.append(raw_model_content)
-            else:
-                fc_parts = [
-                    types.Part.from_function_call(name=tr["name"], args=dict(tr.get("args") or {}))
+                fr_parts = [
+                    types.Part.from_function_response(name=tr["name"], response=tr["result"])
                     for tr in tool_results
                 ]
-                contents.append(types.Content(role="model", parts=fc_parts))
-            fr_parts = [
-                types.Part.from_function_response(name=tr["name"], response=tr["result"])
-                for tr in tool_results
-            ]
-            contents.append(types.Content(role="user", parts=fr_parts))
+                contents.append(types.Content(role="user", parts=fr_parts))
+            else:
+                # Cross-provider fallback (e.g. Groq pass 1 -> Gemini pass 2): avoid synthetic
+                # function_call parts that would lack a Gemini thought_signature.
+                summary = "\n".join(
+                    f"Tool '{tr['name']}' returned: {json.dumps(tr['result'])}" for tr in tool_results
+                )
+                contents.append(
+                    types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=f"[Server tool results — answer the caller concisely based on these results:]\n{summary}")],
+                    )
+                )
 
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
-            tools=gemini_tools,
+            tools=gemini_tools if not (tool_results and raw_model_content is None) else None,
             temperature=0.3,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
@@ -450,16 +456,38 @@ class FallbackLLMProvider(LLMProvider):
         import logging
 
         log = logging.getLogger("janus.llm")
-        # Pass 2 with raw_model_content must stay on the same provider family that issued it
+        # On pass 2 with raw_model_content, prefer the provider that issued it —
+        # but if it hits 429/503, gracefully fall back to backup providers with raw_model_content=None!
         if tool_results and raw_model_content is not None:
             if isinstance(raw_model_content, dict):
-                return await self.primary.generate(
-                    system_prompt=system_prompt,
-                    messages=messages,
-                    tools=tools,
-                    tool_results=tool_results,
-                    raw_model_content=raw_model_content,
-                )
+                try:
+                    return await self.primary.generate(
+                        system_prompt=system_prompt,
+                        messages=messages,
+                        tools=tools,
+                        tool_results=tool_results,
+                        raw_model_content=raw_model_content,
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "Pass 2 primary %s failed (%s); falling back to backup provider",
+                        self.primary.name,
+                        str(exc)[:140],
+                    )
+                    last_err = exc
+                    for b in self.backups:
+                        try:
+                            return await b.generate(
+                                system_prompt=system_prompt,
+                                messages=messages,
+                                tools=tools,
+                                tool_results=tool_results,
+                                raw_model_content=None,
+                            )
+                        except Exception as bexc:
+                            last_err = bexc
+                            log.warning("Pass 2 backup %s failed (%s)", b.name, str(bexc)[:140])
+                    raise last_err
             for b in self.backups:
                 if b.name == "gemini":
                     return await b.generate(
