@@ -29,3 +29,34 @@ services:
         value: google
       - key: OWNER_VOICE
         value: en-US-Chirp3-HD-Charon
+      # Secrets — Render will prompt you to enter these values (never commit real secrets!)
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false
+      - key: TOKEN_SIGNING_SECRET
+        sync: false
+      - key: OWNER_NAME
+        sync: false
+      - key: OWNER_EMAIL
+        sync: false
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: GOOGLE_TOKEN_JSON
+        sync: false
+      - key: GOOGLE_CREDENTIALS_JSON
+        sync: false
+      - key: OWNER_PASSCODE_HASH
+        sync: false
+      - key: DEMO_PASSCODE_HASH
+        sync: false
+      - key: OWNER_PHONE
+        sync: false
