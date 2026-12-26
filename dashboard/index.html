@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JANUS — Security &amp; Call Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a27;
+      --border: #253046;
+      --text: #e6edf7;
+      --muted: #8ea0b8;
+      --blue: #3b82f6;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: 0.06em; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .links a {
+      color: #93c5fd;
+      text-decoration: none;
+      margin-left: 14px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 800; margin-top: 4px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px 0;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .boundary {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .face-box {
+      border-radius: 10px;
+      padding: 12px;
+      background: #0e1420;
+      border: 1px solid var(--border);
+    }
+    .face-box.stranger { border-color: var(--blue); }
+    .face-box.owner { border-color: var(--green); }
+    .face-box h3 { margin: 0 0 8px 0; font-size: 14px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 5px; }
+    .pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: #172033;
+      border: 1px solid var(--border);
+      color: #c5d4e8;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid rgba(37,48,70,0.6);
+      vertical-align: top;
+    }
+    th { font-size: 11px; text-transform: uppercase; color: var(--muted); }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .tag.stranger { background: rgba(59,130,246,0.2); color: #93c5fd; }
+    .tag.owner { background: rgba(16,185,129,0.2); color: #6ee7b7; }
+    .tag.demo { background: rgba(245,158,11,0.2); color: #fcd34d; }
+    .tag.high { background: rgba(239,68,68,0.2); color: #fca5a5; }
+    .tag.normal { background: rgba(148,163,184,0.2); color: #cbd5e1; }
+    .tag.low { background: rgba(245,158,11,0.18); color: #fde68a; }
+    @media (max-width: 900px) {
+      .grid, .boundary { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>JANUS — Live Security &amp; Call Dashboard</h1>
+      <div class="sub">One number. Two faces. · Auto-refreshes every 5s · <span id="statusText">Loading...</span></div>
+    </div>
+    <div class="links">
+      <a href="/sim">Open /sim Simulator</a>
+      <a href="/health" target="_blank">/health</a>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="label">Total Calls</div><div class="val" id="kCalls">0</div></div>
+    <div class="kpi"><div class="label">Unread Messages</div><div class="val" id="kUnread">0</div></div>
+    <div class="kpi"><div class="label">Bookings</div><div class="val" id="kBookings">0</div></div>
+    <div class="kpi"><div class="label">Whisper Alerts</div><div class="val" id="kWhispers">0</div></div>
+    <div class="kpi"><div class="label">LLM Provider</div><div class="val" style="font-size:20px" id="kLLM">—</div></div>
+  </section>
+
+  <section class="card" style="margin-bottom:14px">
+    <h2>Hard Server-Side Tool Isolation Boundary</h2>
+    <div class="boundary">
+      <div class="face-box stranger">
+        <h3 style="color:#93c5fd">STRANGER Face — <span id="sCount">3</span> Tools ONLY</h3>
+        <div class="pills" id="sTools"></div>
+      </div>
+      <div class="face-box owner">
+        <h3 style="color:#6ee7b7">OWNER Face — <span id="oCount">0</span> Tools (+ ConfirmationGate)</h3>
+        <div class="pills" id="oTools"></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Recent Calls</h2>
+      <table>
+        <thead><tr><th>Face</th><th>Caller</th><th>Status</th><th>Tokens</th></tr></thead>
+        <tbody id="callsBody"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Caller Messages (Priority Scored)</h2>
+      <table>
+        <thead><tr><th>Urgency</th><th>Caller</th><th>Message</th></tr></thead>
+        <tbody id="msgsBody"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Live SMS Whisper Bridge</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Caller</th><th>Reason</th><th>Status</th><th>Owner Reply</th></tr></thead>
+      <tbody id="whispersBody"></tbody>
+    </table>
+  </section>
+
+  <script>
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    }
+    function renderPills(el, arr) {
+      el.innerHTML = (arr || []).map(t => `<span class="pill">${esc(t)}</span>`).join("");
+    }
+    async function refresh() {
+      try {
+        const res = await fetch("/api/dashboard");
+        const d = await res.json();
+        document.getElementById("statusText").textContent = "Updated " + new Date().toLocaleTimeString();
+        document.getElementById("kCalls").textContent = d.counts.calls;
+        document.getElementById("kUnread").textContent = d.counts.unread_messages;
+        document.getElementById("kBookings").textContent = d.counts.bookings;
+        document.getElementById("kWhispers").textContent = d.whispers.length;
+        document.getElementById("kLLM").textContent = d.llm_provider + (d.llm_model ? " (" + d.llm_model + ")" : "");
+        document.getElementById("sCount").textContent = d.tool_boundary.stranger.length;
+        document.getElementById("oCount").textContent = d.tool_boundary.owner.length;
+        renderPills(document.getElementById("sTools"), d.tool_boundary.stranger);
+        renderPills(document.getElementById("oTools"), d.tool_boundary.owner);
+
+        document.getElementById("callsBody").innerHTML = (d.calls || []).map(c =>
+          `<tr><td><span class="tag ${esc(c.face)}">${esc(c.face)}</span></td><td>${esc(c.caller_number)}</td><td>${esc(c.status)}</td><td>${esc(c.tokens_used)}</td></tr>`
+        ).join("") || `<tr><td colspan="4" style="color:#8ea0b8">No calls yet.</td></tr>`;
+
+        document.getElementById("msgsBody").innerHTML = (d.messages || []).map(m =>
+          `<tr><td><span class="tag ${esc(m.urgency)}">${esc(m.urgency)}</span></td><td><strong>${esc(m.caller_name)}</strong></td><td>${esc(m.message)}</td></tr>`
+        ).join("") || `<tr><td colspan="3" style="color:#8ea0b8">No messages yet.</td></tr>`;
+
+        document.getElementById("whispersBody").innerHTML = (d.whispers || []).map(w =>
+          `<tr><td><code>${esc(w.request_id)}</code></td><td>${esc(w.caller_name)}</td><td>${esc(w.reason)}</td><td>${esc(w.status)}</td><td>${esc(w.owner_reply || "—")}</td></tr>`
+        ).join("") || `<tr><td colspan="5" style="color:#8ea0b8">No whisper requests yet.</td></tr>`;
+      } catch (e) {
+        document.getElementById("statusText").textContent = "Disconnected";
+      }
+    }
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

@@ -17,6 +17,7 @@ from voice.simulator import SimulatorTransport
 from voice.twilio_relay import TwilioConversationRelayTransport
 
 SIM_HTML = Path(__file__).resolve().parent.parent / "sim" / "index.html"
+DASHBOARD_HTML = Path(__file__).resolve().parent.parent / "dashboard" / "index.html"
 
 
 def create_app() -> FastAPI:
@@ -62,6 +63,69 @@ def create_app() -> FastAPI:
     @app.get("/sim")
     async def sim_page():
         return FileResponse(SIM_HTML)
+
+    @app.get("/dashboard")
+    async def dashboard_page():
+        return FileResponse(DASHBOARD_HTML)
+
+    @app.get("/api/dashboard")
+    async def dashboard_data():
+        from core.rate_limit import RateLimiter
+        from core.whisper import whisper_bridge
+        from faces.owner import build_owner_session
+        from faces.stranger import STRANGER_ALLOWED_TOOLS
+        from tools.base import ToolContext
+
+        calls = owner_db.get_recent_calls(limit=12)
+        msgs = owner_db.list_messages(unread_only=False, limit=12)
+        unread = owner_db.list_messages(unread_only=True, limit=50)
+        bookings = owner_db.list_bookings(limit=12)
+        dummy_ctx = ToolContext(
+            call_sid="DASH",
+            caller_number="",
+            owner_name=settings.owner_name,
+            owner_email=settings.owner_email,
+            db=owner_db,
+            rate_limiter=RateLimiter(db=owner_db),
+        )
+        owner_tools = build_owner_session(ctx=dummy_ctx).tools.list_names()
+        return JSONResponse(
+            {
+                "llm_provider": app.state.llm.name,
+                "llm_model": getattr(app.state.llm, "model", ""),
+                "counts": {
+                    "calls": len(calls),
+                    "unread_messages": len(unread),
+                    "bookings": len(bookings),
+                },
+                "tool_boundary": {
+                    "stranger": sorted(STRANGER_ALLOWED_TOOLS),
+                    "owner": owner_tools,
+                },
+                "calls": calls,
+                "messages": msgs,
+                "bookings": bookings,
+                "whispers": whisper_bridge.list_recent(limit=10),
+            }
+        )
+
+    @app.post("/twilio/sms")
+    async def twilio_sms(request: Request):
+        from html import escape
+        from core.whisper import whisper_bridge
+
+        params = await _parse_twilio_form(request)
+        if not await _check_twilio_webhook_sig(request, params):
+            return Response(content="Invalid Twilio signature", status_code=403)
+
+        body = params.get("Body", "").strip()
+        res = whisper_bridge.record_owner_reply(body)
+        msg = (
+            f"Got it — relaying to {res.get('call_sid', 'the caller')}: {body}"
+            if res.get("ok")
+            else "No active whisper request waiting right now."
+        )
+        return _xml(f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{escape(msg)}</Message></Response>')
 
     def _public_ws_url(request: Request) -> str:
         from urllib.parse import urlparse

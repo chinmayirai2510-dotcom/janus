@@ -73,6 +73,46 @@ def build_owner_gmail_tools(ctx: ToolContext) -> list[ToolSpec]:
         emails = ctx.db.search_emails(query=query, limit=max(1, min(int(limit), 10)))
         return {"ok": True, "emails": emails}
 
+    def find_contact_email(name: str) -> dict[str, Any]:
+        """Search Gmail history, memories, and recent bookings to find a person's email address."""
+        import re
+
+        q = name.strip()
+        matches: list[dict[str, str]] = []
+        seen: set[str] = set()
+        email_rx = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+        def _add(source: str, label: str, addr: str) -> None:
+            key = addr.lower()
+            if key not in seen:
+                seen.add(key)
+                matches.append({"email": addr, "label": label, "source": source})
+
+        gsvcs = ctx.extra.get("google_services")
+        if gsvcs is not None:
+            from tools.google_adapters import google_list_emails
+
+            for em in google_list_emails(gsvcs, query=q, limit=6):
+                sender = em.get("sender", "")
+                for addr in email_rx.findall(sender):
+                    _add("gmail", sender, addr)
+
+        for em in ctx.db.search_emails(query=q, limit=5):
+            for field_name in ("sender", "recipient"):
+                val = str(em.get(field_name, ""))
+                for addr in email_rx.findall(val):
+                    _add("local_emails", val, addr)
+
+        for b in ctx.db.list_bookings(limit=10):
+            if q.lower() in str(b.get("caller_name", "")).lower() and b.get("caller_email"):
+                _add("bookings", b["caller_name"], b["caller_email"])
+
+        for m in ctx.db.search_memories(query=q, limit=5):
+            for addr in email_rx.findall(str(m.get("content", ""))):
+                _add("memories", m["subject"], addr)
+
+        return {"ok": True, "query": q, "matches": matches[:5]}
+
     def reply_email(email_id: str, body: str) -> dict[str, Any]:
         original = ctx.db.get_email_by_id(email_id)
         if not original:
@@ -107,6 +147,17 @@ def build_owner_gmail_tools(ctx: ToolContext) -> list[ToolSpec]:
             },
             handler=search_emails,
             filler_phrase="Searching your email.",
+        ),
+        ToolSpec(
+            name="find_contact_email",
+            description="Look up a person's saved email address across Gmail history, memories, and recent bookings before asking the owner to spell it.",
+            parameters={
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Person's first or full name."}},
+                "required": ["name"],
+            },
+            handler=find_contact_email,
+            filler_phrase="Looking up that email address.",
         ),
         ToolSpec(
             name="reply_email",
