@@ -205,13 +205,13 @@ class GeminiProvider(LLMProvider):
     name = "gemini"
 
     DEFAULT_FALLBACKS = (
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-helium",
-        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
     )
 
-    def __init__(self, *, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
+    def __init__(self, *, api_key: str, model: str = "gemini-3.8-flash") -> None:
         from google import genai
         from google.genai import types
 
@@ -325,13 +325,15 @@ class GeminiProvider(LLMProvider):
 
 
 class GroqProvider(LLMProvider):
-    """Groq OpenAI-compatible provider for fast free-tier fallback."""
+    """Groq OpenAI-compatible provider for ultra-low-latency voice inference."""
 
     name = "groq"
+    GROQ_FALLBACK_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b")
 
-    def __init__(self, *, api_key: str, model: str = "llama-3.3-70b-versatile") -> None:
+    def __init__(self, *, api_key: str, model: str = "qwen/qwen3.8-27b") -> None:
         self.api_key = api_key
         self.model = model
+        self._models = [model] + [m for m in self.GROQ_FALLBACK_MODELS if m != model]
 
     async def generate(
         self,
@@ -346,53 +348,159 @@ class GroqProvider(LLMProvider):
         for m in messages:
             oai_messages.append({"role": m.get("role", "user"), "content": str(m.get("content", ""))})
         if tool_results:
-            for tr in tool_results:
-                oai_messages.append(
-                    {
-                        "role": "system",
-                        "content": f"Tool {tr['name']} returned: {json.dumps(tr['result'])}",
-                    }
-                )
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": oai_messages,
-            "temperature": 0.3,
-        }
-        if tools and not tool_results:
-            payload["tools"] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": t["name"],
-                        "description": t["description"],
-                        "parameters": t["parameters"],
-                    },
+            if isinstance(raw_model_content, dict) and raw_model_content.get("tool_calls"):
+                oai_messages.append(raw_model_content)
+                for idx, tr in enumerate(tool_results):
+                    tc_list = raw_model_content["tool_calls"]
+                    tc_id = tc_list[idx]["id"] if idx < len(tc_list) else f"call_{idx}"
+                    oai_messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_id,
+                            "name": tr["name"],
+                            "content": json.dumps(tr["result"]),
+                        }
+                    )
+            else:
+                for tr in tool_results:
+                    oai_messages.append(
+                        {
+                            "role": "system",
+                            "content": f"Tool {tr['name']} returned: {json.dumps(tr['result'])}",
+                        }
+                    )
+        # On pass 2 stay on the same Groq model that issued tool_call_id; otherwise try fallback Groq model on 429
+        candidates = [self.model] if (tool_results and raw_model_content is not None) else self._models
+        last_err: Exception | None = None
+        data = None
+        used_model = self.model
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for candidate in candidates:
+                payload: dict[str, Any] = {
+                    "model": candidate,
+                    "messages": oai_messages,
+                    "temperature": 0.2,
                 }
-                for t in tools
-            ]
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            r = await client.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json=payload,
-            )
-            r.raise_for_status()
-            data = r.json()
+                if tools and not tool_results:
+                    payload["tools"] = [
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": t["name"],
+                                "description": t["description"],
+                                "parameters": t["parameters"],
+                            },
+                        }
+                        for t in tools
+                    ]
+                r = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json=payload,
+                )
+                if r.status_code in (429, 503):
+                    last_err = httpx.HTTPStatusError(
+                        f"{r.status_code} from Groq {candidate}", request=r.request, response=r
+                    )
+                    continue
+                r.raise_for_status()
+                data = r.json()
+                used_model = candidate
+                break
+
+        if data is None:
+            raise last_err or RuntimeError("All Groq models rate-limited")
 
         msg = data["choices"][0]["message"]
         tcs: list[LLMToolCall] = []
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function", {})
-            args = json.loads(fn.get("arguments") or "{}")
+            raw_args = fn.get("arguments") or "{}"
+            args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
             tcs.append(LLMToolCall(name=fn.get("name", ""), args=args))
         tokens = int(data.get("usage", {}).get("total_tokens", 0) or 0)
-        return LLMResponse(text=(msg.get("content") or "").strip(), tool_calls=tcs, tokens_used=tokens, provider=self.name)
+        return LLMResponse(
+            text=(msg.get("content") or "").strip(),
+            tool_calls=tcs,
+            tokens_used=tokens,
+            provider=self.name,
+            model=used_model,
+            raw_model_content=msg if tcs else None,
+        )
+
+
+class FallbackLLMProvider(LLMProvider):
+    """Tries the primary LLM provider first, then falls back through ordered backup providers."""
+
+    def __init__(self, primary: LLMProvider, backups: list[LLMProvider]) -> None:
+        self.primary = primary
+        self.backups = backups
+        self.name = primary.name
+        self.model = getattr(primary, "model", "")
+
+    async def generate(
+        self,
+        *,
+        system_prompt: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_results: list[dict[str, Any]] | None = None,
+        raw_model_content: Any = None,
+    ) -> LLMResponse:
+        import logging
+
+        log = logging.getLogger("janus.llm")
+        # Pass 2 with raw_model_content must stay on the same provider family that issued it
+        if tool_results and raw_model_content is not None:
+            if isinstance(raw_model_content, dict):
+                return await self.primary.generate(
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    tools=tools,
+                    tool_results=tool_results,
+                    raw_model_content=raw_model_content,
+                )
+            for b in self.backups:
+                if b.name == "gemini":
+                    return await b.generate(
+                        system_prompt=system_prompt,
+                        messages=messages,
+                        tools=tools,
+                        tool_results=tool_results,
+                        raw_model_content=raw_model_content,
+                    )
+
+        last_err: Exception | None = None
+        for idx, prov in enumerate([self.primary] + self.backups):
+            try:
+                return await prov.generate(
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    tools=tools,
+                    tool_results=tool_results,
+                    raw_model_content=raw_model_content if idx == 0 else None,
+                )
+            except Exception as exc:
+                last_err = exc
+                log.warning(
+                    "LLM provider %s (%s) failed (%s); trying next backup",
+                    prov.name,
+                    getattr(prov, "model", ""),
+                    str(exc)[:140],
+                )
+        raise last_err or RuntimeError("All LLM providers failed")
 
 
 def build_llm_provider(settings) -> LLMProvider:
     choice = (settings.llm_provider or "mock").lower()
+    if choice == "groq" and settings.groq_api_key:
+        primary = GroqProvider(api_key=settings.groq_api_key, model=settings.groq_model)
+        backups: list[LLMProvider] = []
+        if settings.gemini_api_key:
+            backups.append(
+                GeminiProvider(api_key=settings.gemini_api_key, model="gemini-3.8-flash")
+            )
+        return FallbackLLMProvider(primary, backups) if backups else primary
     if choice == "gemini" and settings.gemini_api_key:
         return GeminiProvider(api_key=settings.gemini_api_key, model=settings.gemini_model)
-    if choice == "groq" and settings.groq_api_key:
-        return GroqProvider(api_key=settings.groq_api_key, model=settings.groq_model)
     return MockLLMProvider()

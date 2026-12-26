@@ -42,11 +42,11 @@ class Settings(BaseSettings):
     dev_demo_passcode: str = "9999"
 
     # LLM
-    llm_provider: str = "gemini"  # gemini | groq | mock
+    llm_provider: str = "groq"  # groq | gemini | mock
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = "gemini-3.8-flash"
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "qwen/qwen3.8-27b"
 
     # Twilio (Phase 4)
     twilio_account_sid: str = ""

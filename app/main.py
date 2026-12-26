@@ -190,7 +190,7 @@ def create_app() -> FastAPI:
         twiml = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             "<Response>"
-            f'<Gather input="dtmf" numDigits="6" finishOnKey="#" timeout="4" action="{route_url}" method="POST">'
+            f'<Gather input="dtmf" numDigits="6" finishOnKey="#" timeout="3" action="{route_url}" method="POST">'
             f"<Say>{greeting}</Say>"
             "</Gather>"
             f'<Redirect method="POST">{route_url}</Redirect>'
@@ -426,7 +426,15 @@ def create_app() -> FastAPI:
 
                 if event.type == "prompt":
                     out = await orchestrator.handle_user_utterance(event.voice_prompt, transport=transport)
-                    await transport.send_text(out["reply"], last=True)
+                    import re
+
+                    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", out["reply"].strip()) if s.strip()]
+                    if not sentences:
+                        await transport.send_text(out["reply"], last=True)
+                    else:
+                        for idx, chunk in enumerate(sentences):
+                            is_last = idx == len(sentences) - 1
+                            await transport.send_text(chunk if is_last else chunk + " ", last=is_last)
                     if out.get("end_call"):
                         await transport.send_end({"reason": "limit_reached"})
                         break
