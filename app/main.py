@@ -51,12 +51,32 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     async def health():
+        import os
+        from tools.google_adapters import load_google_credentials, resolve_google_paths
+
+        _, tok_path = resolve_google_paths(settings.google_credentials_path, settings.google_token_path)
+        env_set = bool(os.environ.get("GOOGLE_TOKEN_JSON", "").strip())
+        google_live_ok = False
+        google_error = ""
+        if settings.use_real_google:
+            try:
+                load_google_credentials(
+                    credentials_path=settings.google_credentials_path,
+                    token_path=settings.google_token_path,
+                )
+                google_live_ok = True
+            except Exception as exc:
+                google_error = f"{type(exc).__name__}: {str(exc)[:140]}"
         return JSONResponse(
             {
                 "status": "ok",
                 "owner_name": settings.owner_name,
-                "llm_provider": llm.name,
+                "llm_provider": app.state.llm.name,
                 "use_real_google": settings.use_real_google,
+                "google_token_env_set": env_set,
+                "google_token_file_exists": tok_path.exists(),
+                "google_live_ok": google_live_ok,
+                "google_error": google_error,
             }
         )
 

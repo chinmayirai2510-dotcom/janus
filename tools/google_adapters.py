@@ -219,6 +219,32 @@ def google_delete_event(svcs: dict[str, Any], *, event_id: str) -> bool:
     return True
 
 
+def google_move_event(
+    svcs: dict[str, Any],
+    *,
+    event_id: str,
+    new_start_iso: str,
+    new_end_iso: str,
+    timezone_name: str = "UTC",
+) -> dict[str, Any]:
+    body = {
+        "start": {"dateTime": new_start_iso, "timeZone": timezone_name},
+        "end": {"dateTime": new_end_iso, "timeZone": timezone_name},
+    }
+    updated = svcs["calendar"].events().patch(calendarId="primary", eventId=event_id, body=body).execute()
+    return {
+        "id": updated.get("id", event_id),
+        "title": updated.get("summary", ""),
+        "start_iso": updated.get("start", {}).get("dateTime", new_start_iso),
+        "end_iso": updated.get("end", {}).get("dateTime", new_end_iso),
+    }
+
+
+def google_complete_task(svcs: dict[str, Any], *, task_id: str) -> dict[str, Any]:
+    updated = svcs["tasks"].tasks().patch(tasklist="@default", task=task_id, body={"status": "completed"}).execute()
+    return {"id": updated.get("id", task_id), "status": updated.get("status", "completed")}
+
+
 def google_list_tasks(svcs: dict[str, Any], *, include_completed: bool = False) -> list[dict[str, Any]]:
     res = svcs["tasks"].tasks().list(tasklist="@default", showCompleted=bool(include_completed), maxResults=20).execute()
     return [

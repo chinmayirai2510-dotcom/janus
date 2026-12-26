@@ -54,6 +54,7 @@ class CallOrchestrator:
         self.dtmf_buffer: str = ""
         self.last_tool_calls: list[dict[str, Any]] = []
         self._google_services: dict[str, Any] | None = None
+        self._google_error: str = ""
         if workspace_id:
             self._load_workspace(workspace_id)
         elif self.settings.use_real_google:
@@ -67,7 +68,8 @@ class CallOrchestrator:
             except Exception as exc:
                 import logging
 
-                logging.getLogger("janus.orchestrator").warning("Real Google init failed, using local DB: %s", exc)
+                self._google_error = str(exc)[:180]
+                logging.getLogger("janus.orchestrator").warning("Real Google init failed: %s", exc)
         self.session: FaceSession = self._create_face_session(initial_face)
         self.active_db.start_call(self.call_sid, self.caller_number, initial_face, int(self.started_at))
 
@@ -203,6 +205,18 @@ class CallOrchestrator:
         """Server-side execution AFTER explicit caller confirmation."""
         db = self.active_db
         gsvcs = self._google_services if self.session.face == "owner" else None
+        needs_real_google = (
+            self.session.face == "owner"
+            and not self.workspace_id
+            and self.settings.use_real_google
+        )
+        if needs_real_google and gsvcs is None and action.tool_name in ("send_email", "create_event", "move_event", "delete_event"):
+            return {
+                "ok": False,
+                "status": "google_not_connected",
+                "error": self._google_error or "missing_google_token",
+                "speak": "My real Google connection is not active right now, so I did not make that change. Please check your Google token setting on the server.",
+            }
 
         if action.tool_name == "send_email":
             if gsvcs is not None:
@@ -251,6 +265,17 @@ class CallOrchestrator:
             ev = db.create_event(event_id=f"evt-{secrets.token_hex(4)}", **action.args)
             return {"ok": True, "status": "created", "event": ev, "speak": f"Done, I created {action.args['title']} on your calendar."}
         if action.tool_name == "move_event":
+            if gsvcs is not None:
+                from tools.google_adapters import google_move_event
+
+                ev = google_move_event(
+                    gsvcs,
+                    event_id=action.args["event_id"],
+                    new_start_iso=action.args["new_start_iso"],
+                    new_end_iso=action.args["new_end_iso"],
+                    timezone_name=self.settings.timezone,
+                )
+                return {"ok": True, "status": "moved", "event": ev, "speak": "Done, I moved that event in your Google Calendar."}
             ev = db.move_event(action.args["event_id"], action.args["new_start_iso"], action.args["new_end_iso"])
             if not ev:
                 return {"ok": False, "status": "not_found", "speak": "I couldn't find that event anymore."}
